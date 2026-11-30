@@ -129,17 +129,17 @@ migration, not an environment-variable change.
 
 ### Upgrade order
 
-The workspace harness pins the artifact bundle to the one compiled into its own
-binary, so the harness and the Manager move together. Workspaces get the harness
-from the workspace image their template release pins
-(`ghcr.io/the-agenticflow/openflows-workspace`, by digest), so a template release
-and a Manager of the same version always agree.
+Workspaces get the harness and the role assets from the workspace image their
+template release pins; the Manager stopped serving the artifact bundle, so
+there is no asset contract between the two at boot. The contract that remains
+is the runtime API (`OF_RUNTIME_API`), which the template checks against the
+image at startup.
 
-Deploying one half ahead of the other makes workspace rebuilds fail with a 404
-that names both digests, and they keep failing until the other half catches up.
-Upgrade both in one window. `openflows-harness artifacts fetch --any-release`
-installs whichever bundle the Manager serves, which is a deliberate mixed fleet
-for a migration window, not something to leave in a template.
+One migration is not safe to skip: a workspace built on a release whose
+bootstrap still fetches the bundle from the Manager fails at startup once the
+Manager stops serving it. Rebuild every hosted workspace from a current
+template release before deploying this Manager, then upgrade both halves in
+one window as before.
 
 ### Upgrading from 1.8.2 or earlier: the workspace image
 

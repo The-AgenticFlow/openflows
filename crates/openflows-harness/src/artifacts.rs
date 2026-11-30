@@ -1,23 +1,16 @@
 //! Workspace artifact bundle installation.
 //!
-//! A role workspace fetches the immutable persona, skill, command, standard and
-//! hook bundle from the Manager instead of reading it from a shared volume
-//! another workspace seeds. The Manager serves a deterministic gzipped tar and
-//! reports its sha256 in the `x-artifact-digest` header, so the workspace can
-//! verify exactly what it received before installing it.
+//! Every hosted role workspace installs its role assets from its pinned image,
+//! so no workspace fetches static assets over the network. The bundle compiled
+//! into this binary remains only for the local development path until its own
+//! migration is agreed.
 //!
-//! A workspace may pin a digest. A pinned workspace installs that bundle or
-//! fails; it never silently runs a different release.
+//! The digest is verified before anything is written and entries are confined
+//! to the install directory, so a corrupted bundle changes nothing.
 
 use anyhow::{bail, Context, Result};
 use std::io::Read;
 use std::path::{Component, Path};
-
-/// The header carrying the digest of the served archive.
-const DIGEST_HEADER: &str = "x-artifact-digest";
-
-/// How many times a download is attempted before the workspace gives up.
-const DOWNLOAD_ATTEMPTS: u32 = 3;
 
 /// Result of a successful install.
 #[derive(Debug, PartialEq, Eq)]
@@ -28,25 +21,6 @@ pub struct Installed {
     pub files: usize,
 }
 
-/// A failed download. Client errors are reported immediately; only a network
-/// failure or a server error is worth another attempt.
-#[derive(Debug)]
-struct DownloadError {
-    retryable: bool,
-    error: anyhow::Error,
-}
-
-/// The digest of the artifact bundle this binary was built with.
-///
-/// The harness and the Manager are built from the same release, so this is the
-/// release a workspace can run without mixing assets and code. It is computed
-/// rather than configured, so a workspace cannot claim a release it does not
-/// carry.
-pub fn release_digest() -> Result<String> {
-    let archive = workspace_assets::archive().context("cannot serialize the bundled artifacts")?;
-    Ok(workspace_assets::digest(&archive))
-}
-
 /// Install the artifact bundle compiled into this binary into `dir`.
 pub fn install_bundled(dir: &Path) -> Result<Installed> {
     let archive = workspace_assets::archive().context("cannot serialize the bundled artifacts")?;
@@ -54,154 +28,22 @@ pub fn install_bundled(dir: &Path) -> Result<Installed> {
     install(&archive, &digest, None, dir)
 }
 
-/// Install the bundle of the release this binary was built with.
-///
-/// This is what a workspace should call at boot: a Manager still serving an
-/// older or newer release is refused instead of quietly handing over assets
-/// that do not match the harness running them. Pass an explicit pin through
-/// [`fetch`] when the expected release is known some other way.
-pub async fn fetch_own_release(
-    manager_url: &str,
-    access_token: &str,
-    dir: &Path,
-) -> Result<Installed> {
-    let expected = release_digest()?;
-    fetch(manager_url, access_token, Some(&expected), dir)
-        .await
-        .with_context(|| {
-            format!(
-                "cannot install the artifact bundle of this workspace release ({expected}); \
-                 the Manager must serve that release, or pass --any-release to install \
-                 whichever release it serves"
-            )
-        })
-}
-
-/// Download the bundle and install it into `dir`, returning what was installed.
-///
-/// With `pin`, the Manager must serve that exact digest. Without it, the
-/// running release is installed and its digest returned so the caller can
-/// record it.
-pub async fn fetch(
-    manager_url: &str,
-    access_token: &str,
-    pin: Option<&str>,
-    dir: &Path,
-) -> Result<Installed> {
-    let base = manager_url.trim_end_matches('/');
-    let url = match pin {
-        Some(digest) => format!("{base}/api/v1/runtime/artifacts/{digest}"),
-        None => format!("{base}/api/v1/runtime/artifacts"),
-    };
-    let token = access_token.to_string();
-    let (archive, digest) = with_retries(DOWNLOAD_ATTEMPTS, move |_attempt| {
-        let url = url.clone();
-        let token = token.clone();
-        async move { download(&url, &token).await }
-    })
-    .await?;
-    install(&archive, &digest, pin, dir)
-}
-
-/// Run `action` up to `attempts` times, returning the first success. A failure
-/// the caller marked as final is returned immediately, so a rejected request is
-/// never retried. The last error is the one reported.
-async fn with_retries<T, F, Fut>(attempts: u32, mut action: F) -> Result<T>
-where
-    F: FnMut(u32) -> Fut,
-    Fut: std::future::Future<Output = std::result::Result<T, DownloadError>>,
-{
-    let total = attempts.max(1);
-    let mut last = None;
-    for attempt in 1..=total {
-        match action(attempt).await {
-            Ok(value) => return Ok(value),
-            Err(failure) => {
-                if !failure.retryable {
-                    return Err(failure.error);
-                }
-                tracing::warn!(
-                    attempt,
-                    total,
-                    error = %failure.error,
-                    "artifact download failed"
-                );
-                last = Some(failure.error);
-                if attempt < total {
-                    tokio::time::sleep(std::time::Duration::from_millis(200 * attempt as u64))
-                        .await;
-                }
-            }
-        }
-    }
-    Err(last.unwrap_or_else(|| anyhow::anyhow!("no download attempt ran")))
-}
-
-async fn download(
-    url: &str,
-    access_token: &str,
-) -> std::result::Result<(Vec<u8>, String), DownloadError> {
-    let response = reqwest::Client::new()
-        .get(url)
-        .bearer_auth(access_token)
-        .send()
-        .await
-        .map_err(|error| DownloadError {
-            retryable: true,
-            error: anyhow::Error::new(error).context(format!(
-                "cannot reach the Manager for the artifact bundle at {url}"
-            )),
-        })?;
-    let status = response.status();
-    if !status.is_success() {
-        let body = response.text().await.unwrap_or_default();
-        return Err(DownloadError {
-            // A rejected request stays rejected; only a server fault is worth
-            // another attempt.
-            retryable: status.is_server_error(),
-            error: anyhow::anyhow!(
-                "the Manager refused the artifact bundle ({status}){}{}",
-                if body.is_empty() { "" } else { ": " },
-                body.trim()
-            ),
-        });
-    }
-    let digest = response
-        .headers()
-        .get(DIGEST_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .ok_or_else(|| DownloadError {
-            retryable: false,
-            error: anyhow::anyhow!("the Manager response has no artifact digest header"),
-        })?
-        .to_string();
-    let archive = response
-        .bytes()
-        .await
-        .map_err(|error| DownloadError {
-            retryable: true,
-            error: anyhow::Error::new(error).context("cannot read the artifact bundle body"),
-        })?
-        .to_vec();
-    Ok((archive, digest))
-}
-
 /// Verify and unpack an archive into `dir`.
 ///
 /// The digest is checked before anything is written, so a truncated or
-/// corrupted download leaves the previous bundle untouched. Entries are
+/// corrupted archive leaves the previous bundle untouched. Entries are
 /// validated to stay inside `dir`: absolute paths, parent traversal, symlinks
 /// and hard links are refused.
 pub fn install(
     archive: &[u8],
-    served_digest: &str,
+    expected_digest: &str,
     pin: Option<&str>,
     dir: &Path,
 ) -> Result<Installed> {
     let digest = workspace_assets::digest(archive);
-    if digest != served_digest {
+    if digest != expected_digest {
         bail!(
-            "artifact bundle integrity check failed: the Manager reported {served_digest} \
+            "artifact bundle integrity check failed: expected {expected_digest} \
              but the archive hashes to {digest}"
         );
     }
@@ -209,8 +51,7 @@ pub fn install(
         if pin != digest {
             bail!(
                 "artifact bundle release mismatch: this workspace pins {pin} \
-                 but the Manager served {digest}. Rebuild the workspace from the \
-                 pinned release or update the pin deliberately."
+                 but the bundle hashes to {digest}."
             );
         }
     }
@@ -440,7 +281,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_pin_that_the_manager_did_not_serve() {
+    fn rejects_a_pin_that_does_not_match_the_bundle() {
         let archive = sample_archive();
         let digest = workspace_assets::digest(&archive);
         let dir = tempfile::tempdir().unwrap();
@@ -468,55 +309,5 @@ mod tests {
             );
         }
         assert!(safe_relative(Path::new("orchestration/agent/agents/forge.agent.md")).is_ok());
-    }
-
-    #[tokio::test]
-    async fn retries_a_transient_failure_before_reporting_it() {
-        let mut attempts = 0;
-        let result: Result<u32> = with_retries(3, |attempt| {
-            attempts += 1;
-            async move {
-                if attempt < 3 {
-                    Err(DownloadError {
-                        retryable: true,
-                        error: anyhow::anyhow!("transient {attempt}"),
-                    })
-                } else {
-                    Ok(attempt)
-                }
-            }
-        })
-        .await;
-        assert_eq!(result.unwrap(), 3);
-        assert_eq!(attempts, 3);
-    }
-
-    #[tokio::test]
-    async fn a_rejected_request_is_not_retried() {
-        let mut attempts = 0;
-        let result: Result<u32> = with_retries(3, |_attempt| {
-            attempts += 1;
-            async move {
-                Err(DownloadError {
-                    retryable: false,
-                    error: anyhow::anyhow!("401 unauthorized"),
-                })
-            }
-        })
-        .await;
-        assert!(result.unwrap_err().to_string().contains("401"));
-        assert_eq!(attempts, 1, "a rejected request must not be retried");
-    }
-
-    #[tokio::test]
-    async fn reports_the_last_error_after_every_attempt_fails() {
-        let result: Result<u32> = with_retries(2, |attempt| async move {
-            Err(DownloadError {
-                retryable: true,
-                error: anyhow::anyhow!("attempt {attempt} failed"),
-            })
-        })
-        .await;
-        assert!(result.unwrap_err().to_string().contains("attempt 2 failed"));
     }
 }
