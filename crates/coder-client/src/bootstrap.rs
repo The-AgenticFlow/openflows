@@ -26,6 +26,7 @@ pub fn template_variable_values() -> Vec<(&'static str, String)> {
         ),
         ("TF_VAR_github_api_base", "github_api_base"),
         ("TF_VAR_github_git_base", "github_git_base"),
+        ("TF_VAR_coder_service_url", "coder_service_url"),
         ("TF_VAR_connected_local", "connected_local"),
         (
             "TF_VAR_connected_local_broker_secret_host_path",
@@ -679,7 +680,26 @@ async fn push_template_silently(client: &CoderClient, name: &str, data: &[u8]) -
 
 #[cfg(test)]
 mod tests {
-    use super::{nexus_workspace_name, MAX_TENANT_NAME_LEN};
+    use super::{nexus_workspace_name, template_variable_values, MAX_TENANT_NAME_LEN};
+
+    #[test]
+    fn coder_service_url_is_forwarded_only_when_set() {
+        const ENV: &str = "TF_VAR_coder_service_url";
+        let url = "http://openflows-coder.openflows.svc.cluster.local:7080";
+        let forwarded = || {
+            template_variable_values()
+                .into_iter()
+                .find(|(name, _)| *name == "coder_service_url")
+                .map(|(_, value)| value)
+        };
+
+        std::env::set_var(ENV, url);
+        assert_eq!(forwarded().as_deref(), Some(url));
+        std::env::set_var(ENV, "");
+        assert_eq!(forwarded(), None);
+        std::env::remove_var(ENV);
+        assert_eq!(forwarded(), None);
+    }
 
     #[test]
     fn nexus_workspace_name_fits_coder_limit() {

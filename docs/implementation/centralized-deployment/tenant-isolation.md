@@ -55,6 +55,7 @@ namespace stays.
 | `OPENFLOWS_K8S_PROBE_NAMESPACE` | none | Existing empty namespace for the startup probe; see below. Unset, the probe creates and deletes its own |
 | `OPENFLOWS_K8S_NODE_LOCAL_DNS` | none | Address of the NodeLocal DNSCache listener, usually `169.254.20.10`. Set it on clusters that run NodeLocal DNSCache: pods query it instead of CoreDNS, and it sits in a range the public egress rule excludes |
 | `OPENFLOWS_K8S_PROBE_IMAGE` | `docker.io/library/busybox:1.37.0` | Image with `sh` and `nc` for the startup probe; pin or mirror it |
+| `TF_VAR_coder_service_url` | the templates' default, `http://coder.coder.svc.cluster.local:7080` | Address of Coder's Service as tenant pods see it. Set it to the full name of your Coder Service, such as `http://openflows-coder.openflows.svc.cluster.local:7080`, when it is not a Service `coder` in a namespace `coder` |
 | `OPENFLOWS_K8S_QUOTA_PODS`, `_REQUESTS_CPU`, `_REQUESTS_MEMORY`, `_LIMITS_CPU`, `_LIMITS_MEMORY`, `_PVCS`, `_STORAGE` | `50`, `20`, `64Gi`, `40`, `128Gi`, `50`, `500Gi` | Quota per organization namespace |
 
 The default-deny rule covers every pod in the namespace, including a provisioner
