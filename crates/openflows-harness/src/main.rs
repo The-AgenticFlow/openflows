@@ -27,25 +27,6 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum ArtifactAction {
-    /// Fetch, verify and install the workspace artifact bundle
-    Fetch {
-        /// Directory to install the artifacts tree into
-        #[arg(long)]
-        dir: PathBuf,
-        /// Manager base URL (defaults to OF_MANAGER_URL)
-        #[arg(long)]
-        manager_url: Option<String>,
-        /// Runtime access token (defaults to OF_RUNTIME_ACCESS_TOKEN)
-        #[arg(long)]
-        token: Option<String>,
-        /// Pin a bundle digest; the Manager must serve exactly that release
-        #[arg(long, conflicts_with = "any_release")]
-        digest: Option<String>,
-        /// Install whichever release the Manager serves instead of the one this
-        /// binary was built with
-        #[arg(long)]
-        any_release: bool,
-    },
     /// Install the workspace artifact bundle compiled into this binary
     Install {
         /// Directory to install the artifacts tree into
@@ -587,39 +568,6 @@ async fn main() -> Result<()> {
 
 async fn handle_artifacts(action: ArtifactAction) -> Result<()> {
     match action {
-        ArtifactAction::Fetch {
-            dir,
-            manager_url,
-            token,
-            digest,
-            any_release,
-        } => {
-            let manager_url = manager_url
-                .or_else(|| std::env::var("OF_MANAGER_URL").ok())
-                .context("--manager-url or OF_MANAGER_URL is required")?;
-            let token = token
-                .or_else(|| std::env::var("OF_RUNTIME_ACCESS_TOKEN").ok())
-                .context("--token or OF_RUNTIME_ACCESS_TOKEN is required")?;
-            let installed = match (digest, any_release) {
-                (Some(digest), _) => {
-                    openflows_harness::artifacts::fetch(&manager_url, &token, Some(&digest), &dir)
-                        .await?
-                }
-                (None, true) => {
-                    openflows_harness::artifacts::fetch(&manager_url, &token, None, &dir).await?
-                }
-                (None, false) => {
-                    openflows_harness::artifacts::fetch_own_release(&manager_url, &token, &dir)
-                        .await?
-                }
-            };
-            println!(
-                "installed {} artifacts ({}) into {}",
-                installed.files,
-                installed.digest,
-                dir.display()
-            );
-        }
         ArtifactAction::Install { dir } => {
             let installed = openflows_harness::artifacts::install_bundled(&dir)?;
             println!(

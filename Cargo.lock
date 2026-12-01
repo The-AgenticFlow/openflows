@@ -2691,7 +2691,6 @@ dependencies = [
  "utoipa",
  "utoipa-swagger-ui",
  "uuid",
- "workspace-assets",
  "zeroize",
 ]
 

@@ -45,41 +45,22 @@ same bytes and `digest()` is a stable identifier for a release.
 
 Delivery differs by mode:
 
-| Mode | Path | Source | Verified |
-| --- | --- | --- | --- |
-| Hosted | `$HOME/.openflows/bundle` | `GET /api/v1/runtime/artifacts` on the Manager, with the workspace's runtime token | The `x-artifact-digest` header, compared before unpacking |
-| Local Docker | `$HOME/.openflows/artifacts`, read-only mount | `plugin/hooks/` and `orchestration/` published into `ARTIFACTS_DIR` by the controller binary at startup | Nothing; the mount is trusted |
+| Mode | Path | Source |
+| --- | --- | --- |
+| Hosted | `$HOME/.openflows/artifacts` | Installed from the pinned workspace image by `openflows-runtime install` before the agent starts |
+| Local Docker | `$HOME/.openflows/artifacts` | Installed from the bundle compiled into `openflows-harness` until the local path migrates |
 
-[`crates/openflows-manager/src/routes/artifacts.rs`](../../../crates/openflows-manager/src/routes/artifacts.rs)
-builds the archive once per process and serves two routes. `/runtime/artifacts` returns the release the
-Manager runs with `no-cache`, `/runtime/artifacts/{digest}` returns only that
-exact archive with a one-year immutable cache header, and answers 404 with the
-available digest when a workspace pins one the Manager does not carry.
+A hosted workspace carries everything it boots with: the pinned image holds the
+role assets and the harness binaries, so startup makes no Manager, registry or
+release-asset call for static artifacts. A hosted workspace that somehow lacks
+`openflows-runtime` fails its bootstrap rather than fetching the assets over
+the network.
 
-`openflows-harness artifacts fetch --dir --manager-url --token` is the client. It
-makes three attempts, retries only a network failure or a server error, and
-always checks the served archive against the `x-artifact-digest` header before
-installing it, so a corrupted or truncated download is caught.
-
-Release pinning is separate from that integrity check, and on by default. The
-harness computes the digest of the bundle compiled into its own binary and asks
-the Manager for exactly that bundle, so a Manager serving a different one
-answers 404 with both digests in the message and the workspace refuses to boot
-with assets its code was not built against. Two ways out, both deliberate:
-`--digest` pins a bundle named by the caller, and `--any-release` installs
-whichever bundle the Manager serves.
-
-The check is on the bundle, not on a release number. A release that changes
-nothing under `orchestration/` compiles to the same digest as the one before it,
-so a harness from either still installs. What it catches is a Manager whose
-assets differ from the harness's, which is the only case where mixing them
-changes what a worker reads.
-
-The consequence for operators: the template release, whose workspace image holds
-the harness, has to be the release the Manager runs. Deploying one half ahead of
-the other makes workspace rebuilds fail loudly once the bundles differ, which is
-the intended behaviour and is recorded in the
-[production runbook](operator-production-runbook.md).
+Release identity comes from the workspace-runtime manifest: the Manager passes
+each role the `repository@sha256:digest` it resolved, and a mismatched role
+asset tree fails the install instead of mixing assets with code. The
+compiled-in bundle keeps `install()`'s digest verification, so a corrupted
+archive still changes nothing on disk.
 
 ## The golden repository seed
 
