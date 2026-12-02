@@ -5,8 +5,36 @@ All notable changes to this project will be documented in this file.
 
 ## [1.9.2] - 2026-12-02
 
-**Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-1.9.1...openflows-1.9.2
+### Bug fixes
 
+- Hosted: Relay Coder hooks to the tenant Nexus Service on Kubernetes (2f99136) (@onelrian)
+- Isolation: Give each selector variable its own label example (28947c8) (@onelrian)
+- Manager: Let tenant pods reach their own Services under the VPC CNI (7b55f14) (@onelrian)
+- Manager: Forward coder_service_url to the role templates (42654a2) (@onelrian)
+- Manager: Let the egress probe wait for policy to attach (36a94db) (@onelrian)
+- Runtime: Bump runtime version for hosted bootstrap change (9db0634) (@onelrian)
+- Runtime: Retire the Manager-served artifact bundle path (a0141f2) (@onelrian) [**breaking**]
+
+### Documentation
+
+- Hosted: Document the manager hook selector and its failure mode (f7e594f) (@onelrian)
+- Move legacy Manager env example out of root (6f2df65) (@Christiantyemele)
+
+### Tests
+
+- Hosted: Use a neutral unknown placeholder in the URL test (f477a53) (@onelrian)
+
+### Chores
+
+- Remove stale root files and build artifacts (37bf4ee) (@Christiantyemele)
+
+
+### Contributors
+
+- @Christiantyemele
+- @onelrian
+
+**Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-1.9.1...openflows-1.9.2
 
 ## [1.9.1] - 2026-11-27
 
@@ -20,11 +48,6 @@ All notable changes to this project will be documented in this file.
 - Deps: Update kube to 5.2.0 and url to 2.5.9 for RUSTSEC-2026-0600 and -0592 (a2039bb) (@arielpetit)
 - Setup: Make console.sh recover from interrupted runs and stay in its lane (602553a) (@arielpetit)
 - Setup: Keep a working Console on failure and match the sign-in host in console.sh (24ff787) (@arielpetit)
-
-
-### Contributors
-
-- @arielpetit
 
 **Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-1.9.0...openflows-1.9.1
 
