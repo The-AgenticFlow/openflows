@@ -229,6 +229,12 @@ resource "coder_agent" "main" {
     # The base role selects the role assets and the Redis keys.
     OF_ROLE="${data.coder_parameter.role.value}"
     OF_REPO_URL="${data.coder_parameter.repo_url.value}"
+
+    # Hosted assets must be installed from the pinned image, never fetched.
+    if of_hosted && ! command -v openflows-runtime >/dev/null 2>&1; then
+      echo "FATAL: hosted workspace without openflows-runtime: the pinned image must carry the role assets" >&2
+      exit 1
+    fi
     # LORE commits its documentation branch, so it needs an author identity;
     # GitHub access stays optional because the harness assigns it when it can.
     OF_GITHUB_ACCESS=optional

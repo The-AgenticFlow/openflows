@@ -65,6 +65,19 @@ fn setting(role: &str, template: &'static str, name: &str) -> Option<String> {
 }
 
 #[test]
+fn hosted_templates_require_the_image_asset_installer_before_bootstrap() {
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/ci/hosted-role-assets-test.sh");
+    let output = Command::new("bash").arg(script).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn runtime_containers_follow_coder_start_count() {
     for (role, template) in ALL {
         let container = template

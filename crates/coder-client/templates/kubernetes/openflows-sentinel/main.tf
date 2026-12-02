@@ -245,6 +245,12 @@ resource "coder_agent" "main" {
     # reads heartbeats under.
     OF_ROLE="sentinel"
     OF_REPO_URL="${data.coder_parameter.repo_url.value}"
+
+    # Hosted assets must be installed from the pinned image, never fetched.
+    if of_hosted && ! command -v openflows-runtime >/dev/null 2>&1; then
+      echo "FATAL: hosted workspace without openflows-runtime: the pinned image must carry the role assets" >&2
+      exit 1
+    fi
     # SENTINEL reviews and never pushes: GitHub access is optional and it needs
     # no author identity.
     OF_GITHUB_ACCESS=optional
