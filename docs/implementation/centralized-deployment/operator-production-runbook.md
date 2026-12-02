@@ -66,6 +66,13 @@ backend with a non-filesystem store, set an absolute
 `OPENFLOWS_RUNTIME_DELIVERY_DIR` for the per-workspace bundle files; the
 Manager refuses to start without it.
 
+On the `kubernetes` backend, set `OPENFLOWS_RUNTIME_RELAY_BASE_URL` to
+`http://openflows-nexus-{tenant}.{namespace}.svc.cluster.local:3001` so Coder
+hooks reach each tenant's Nexus, and set `OPENFLOWS_K8S_MANAGER_SELECTOR` to the
+labels your Manager pods carry, so the organization namespaces admit it on the
+hook port. [Hook delivery](workspace-pods.md#hook-delivery) explains the
+placeholders and what a selector that matches nothing looks like.
+
 Hosted workspaces need no shared storage. The role templates mount the tenant
 `openflows-artifacts-<tenant>` volume only when the workspace is not hosted, so
 a hosted deployment creates none and requires no read-write-many volume; each
@@ -122,17 +129,17 @@ migration, not an environment-variable change.
 
 ### Upgrade order
 
-The workspace harness pins the artifact bundle to the one compiled into its own
-binary, so the harness and the Manager move together. Workspaces get the harness
-from the workspace image their template release pins
-(`ghcr.io/the-agenticflow/openflows-workspace`, by digest), so a template release
-and a Manager of the same version always agree.
+Workspaces get the harness and the role assets from the workspace image their
+template release pins; the Manager stopped serving the artifact bundle, so
+there is no asset contract between the two at boot. The contract that remains
+is the runtime API (`OF_RUNTIME_API`), which the template checks against the
+image at startup.
 
-Deploying one half ahead of the other makes workspace rebuilds fail with a 404
-that names both digests, and they keep failing until the other half catches up.
-Upgrade both in one window. `openflows-harness artifacts fetch --any-release`
-installs whichever bundle the Manager serves, which is a deliberate mixed fleet
-for a migration window, not something to leave in a template.
+One migration is not safe to skip: a workspace built on a release whose
+bootstrap still fetches the bundle from the Manager fails at startup once the
+Manager stops serving it. Rebuild every hosted workspace from a current
+template release before deploying this Manager, then upgrade both halves in
+one window as before.
 
 ### Upgrading from 1.8.2 or earlier: the workspace image
 

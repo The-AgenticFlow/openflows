@@ -20,6 +20,8 @@ rebuild) the Manager applies these objects. Repeating it is safe.
 | NetworkPolicy `openflows-allow-platform` | Egress for tenant-labelled pods to the platform namespace and any platform CIDRs, on the platform ports. A pod without the tenant label gets none of it |
 | NetworkPolicy `openflows-allow-public-egress` | Egress to the internet except private, link-local and carrier-grade NAT ranges |
 | NetworkPolicy `openflows-tenant-<tenant id>` | Ingress and egress between pods of that tenant only |
+| NetworkPolicy `openflows-allow-own-namespace-services` | Egress for tenant-labelled pods to their own namespace on ports 3000 and 3001, so forge and sentinel reach the Nexus relay through its Service. The peer is namespace-only because the Amazon VPC CNI drops Service traffic under a pod-label peer; each tenant's own ingress rule still limits who gets in |
+| NetworkPolicy `openflows-allow-manager-hooks` | Ingress for the organization's Nexus pods from the Manager's pods in the platform namespace, on port 3001 only. It carries Coder lifecycle hooks to each tenant's Nexus |
 | NetworkPolicy `openflows-provisioner` | Only when `OPENFLOWS_K8S_PROVISIONER_SELECTOR` is set |
 
 Deleting a tenant removes its `openflows-tenant-*` policy. The organization
@@ -46,6 +48,7 @@ namespace stays.
 | `OPENFLOWS_K8S_PLATFORM_EGRESS_CIDRS` | none | Platform services outside the cluster, such as a managed Redis |
 | `OPENFLOWS_K8S_DELIVERY_KUBECONFIG` | none | Kubeconfig of the Secret delivery identity, apart from the namespace identity. Required in hosted mode; see below |
 | `OPENFLOWS_K8S_DELIVERY_SERVICE_ACCOUNT` | none | `namespace/name` of that identity's service account. Required in hosted mode: each organization namespace grants it Secret write access |
+| `OPENFLOWS_K8S_MANAGER_SELECTOR` | `app.kubernetes.io/name=openflows-manager` | `key=value` label of the Manager's pods in the platform namespace; only they may reach a tenant's hook port, so it must match the labels your deployment gives the Manager |
 | `OPENFLOWS_K8S_PROVISIONER_SELECTOR` | none | `key=value` label of the Coder provisioner pods |
 | `OPENFLOWS_K8S_API_EGRESS_CIDRS` | none | Kubernetes API address, for the provisioner policy |
 | `OPENFLOWS_K8S_PROVISIONER_SERVICE_ACCOUNT` | none | `namespace/name` of the provisioner's service account; see below |
@@ -53,6 +56,7 @@ namespace stays.
 | `OPENFLOWS_K8S_PROBE_NAMESPACE` | none | Existing empty namespace for the startup probe; see below. Unset, the probe creates and deletes its own |
 | `OPENFLOWS_K8S_NODE_LOCAL_DNS` | none | Address of the NodeLocal DNSCache listener, usually `169.254.20.10`. Set it on clusters that run NodeLocal DNSCache: pods query it instead of CoreDNS, and it sits in a range the public egress rule excludes |
 | `OPENFLOWS_K8S_PROBE_IMAGE` | `docker.io/library/busybox:1.37.0` | Image with `sh` and `nc` for the startup probe; pin or mirror it |
+| `TF_VAR_coder_service_url` | the templates' default, `http://coder.coder.svc.cluster.local:7080` | Address of Coder's Service as tenant pods see it. Set it to the full name of your Coder Service, such as `http://openflows-coder.openflows.svc.cluster.local:7080`, when it is not a Service `coder` in a namespace `coder` |
 | `OPENFLOWS_K8S_QUOTA_PODS`, `_REQUESTS_CPU`, `_REQUESTS_MEMORY`, `_LIMITS_CPU`, `_LIMITS_MEMORY`, `_PVCS`, `_STORAGE` | `50`, `20`, `64Gi`, `40`, `128Gi`, `50`, `500Gi` | Quota per organization namespace |
 
 The default-deny rule covers every pod in the namespace, including a provisioner

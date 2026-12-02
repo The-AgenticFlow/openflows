@@ -31,6 +31,7 @@ const PORT: u16 = 8080;
 const SERVER_TIMEOUT: Duration = Duration::from_secs(120);
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(90);
 const POLL: Duration = Duration::from_secs(2);
+const EGRESS_SETTLE_SECS: u64 = 15;
 const PROBE_LABEL: &str = "openflows.io/probe";
 const INGRESS_GUARDED: &str = "ingress-guarded";
 const EGRESS_GUARDED: &str = "egress-guarded";
@@ -352,7 +353,7 @@ async fn direction_checks(
             namespace,
             &[(PROBE_LABEL, EGRESS_GUARDED)],
             image,
-            &reach(&free_ip),
+            &reach_when_settled(&free_ip),
         )?,
     )
     .await?;
@@ -369,6 +370,12 @@ fn serve() -> String {
 
 fn reach(server_ip: &str) -> String {
     format!("echo hi | nc -w 3 {server_ip} {PORT} | grep -q ok")
+}
+
+/// Some plugins (the VPC CNI in standard mode) let a new pod's traffic through until its
+/// policies attach. Waiting first keeps that window out of the egress verdict.
+fn reach_when_settled(server_ip: &str) -> String {
+    format!("sleep {EGRESS_SETTLE_SECS}; {}", reach(server_ip))
 }
 
 /// Decide from which connections succeeded. Pure so every outcome is tested.
@@ -541,6 +548,15 @@ mod tests {
 
         assert!(error.contains("does not enforce"), "{error}");
         assert!(error.contains("Calico"), "{error}");
+    }
+
+    #[test]
+    fn the_egress_check_waits_for_policy_to_attach_before_connecting() {
+        let command = reach_when_settled("10.0.0.1");
+
+        assert!(command.starts_with("sleep 15; "), "{command}");
+        assert!(command.ends_with(&reach("10.0.0.1")), "{command}");
+        assert!(EGRESS_SETTLE_SECS < CLIENT_TIMEOUT.as_secs());
     }
 
     #[test]

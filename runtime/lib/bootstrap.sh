@@ -284,9 +284,9 @@ of_configure_git_identity() {
 }
 
 # of_install_artifact_bundle — set ASSETS_DIR to the role assets (persona,
-# skills, commands, standards, hooks). A hosted workspace fetches the bundle of
-# its release from the Manager, which verifies its digest; a local workspace
-# reads the tenant artifacts volume the Nexus workspace seeds.
+# skills, commands, standards, hooks). Hosted workspaces install them from
+# their pinned image with openflows-runtime install; local ones fall back to
+# the bundle compiled into openflows-harness until the local path migrates.
 of_install_artifact_bundle() {
     ASSETS_DIR="$OF_HOME/.openflows/artifacts"
     if command -v openflows-runtime >/dev/null 2>&1; then
@@ -296,15 +296,7 @@ of_install_artifact_bundle() {
             of_fatal "cannot install the workspace artifact bundle"
         fi
     elif of_hosted; then
-        ASSETS_DIR="$OF_HOME/.openflows/bundle"
-        mkdir -p "$ASSETS_DIR"
-        of_log "Installing the workspace artifact bundle from the Manager"
-        # The harness reads the access token from OF_RUNTIME_ACCESS_TOKEN, so it
-        # never appears in a process argument.
-        if ! openflows-harness artifacts fetch --dir "$ASSETS_DIR" \
-            --manager-url "$OF_MANAGER_URL"; then
-            of_fatal "cannot install the workspace artifact bundle"
-        fi
+        of_fatal "hosted workspace without openflows-runtime: the pinned image must carry the role assets"
     elif command -v openflows-harness >/dev/null 2>&1; then
         mkdir -p "$ASSETS_DIR"
         of_log "Installing bundled role assets into $ASSETS_DIR"
