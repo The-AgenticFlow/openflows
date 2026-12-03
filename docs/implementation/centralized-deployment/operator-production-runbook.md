@@ -76,9 +76,9 @@ placeholders and what a selector that matches nothing looks like.
 Hosted workspaces need no shared storage. The role templates mount the tenant
 `openflows-artifacts-<tenant>` volume only when the workspace is not hosted, so
 a hosted deployment creates none and requires no read-write-many volume; each
-workspace installs the artifact bundle from the Manager and clones the
-repository with its own brokered credential. Local installations keep the volume
-for the artifact tree and the golden repository seed.
+workspace installs the artifact bundle from its pinned role image and clones
+the repository with its own brokered credential. Local installations keep the
+volume for the artifact tree and the golden repository seed.
 
 Recreating an existing hosted tenant's Nexus workspace plans a destroy of
 `docker_volume.artifacts`, because the template now declares it only in local
@@ -117,6 +117,58 @@ creation and start, Coder workspace connection, runtime heartbeat, and
 cross-tenant credential denial. Check backups, alerts, and a restore test.
 Promote the same pinned artifacts to production only after staging passes;
 repeat a short production smoke test.
+
+### Verify hosted image pulls and startup
+
+The workspace template pins `<role-image-repository>@sha256:<digest>`. The
+Kubernetes node's container runtime pulls that image before the workspace
+runs; on the Docker backend, the Docker daemon used by Coder pulls it. Verify
+the pulling backend can reach the pinned registry and has pull access, or
+provide an operator-configured mirror that serves the pinned digest. For
+private images, configure registry authentication on the operator side of
+the pull, not as a workspace environment variable, runtime secret, or
+command in the startup script. The Manager and Coder provisioner may have
+their own release and provider access; neither is evidence of pod egress.
+
+Audit a **fresh** hosted tenant in staging with the exact Manager commit,
+template release, role image references and image digests you will promote:
+
+1. Observe the node/provisioner pull (for Kubernetes, capture sanitized Pod
+   pull events and container image IDs; for Docker, capture the daemon's pull
+   evidence and the container's image digest). An already-cached image proves
+   selection, not registry reachability. Use a fresh staging node/daemon to
+   verify a cold pull without evicting a shared cache.
+2. Start Nexus and the worker roles. Keep the Coder startup logs and inspect
+   the workspace's DNS/proxy/flow evidence from startup through readiness.
+   Look for `Installing role assets ... via openflows-runtime install`; there
+   should be no workspace request to GHCR, GitHub Releases, or the old
+   Manager artifact endpoint. Expected traffic includes the Coder agent
+   connection, Manager runtime registration and credential broker, the Git
+   host for checkout, and the GitHub user API when resolving Git identity.
+   The Coder agent binary, if downloaded from Coder, is not a role asset.
+   The retired artifact endpoint shares the Manager host and port with the
+   registration and broker calls every workspace makes, so destination-level
+   DNS or flow evidence cannot show it was not called. Record sanitized
+   Manager access-log entries covering the workspace's startup window with
+   their request paths, and confirm none of them is an artifact or bundle
+   path. Logs alone show what bootstrap reported, not every network request;
+   if only destination-level telemetry exists, record this check as
+   unverified rather than as passed.
+3. With the deployed policy unchanged, verify that GitHub and a representative
+   public task dependency are reachable from the workspace. Verify it cannot
+   reach another test tenant, cloud metadata, or a controlled private-range
+   destination outside the documented platform exceptions. Reuse the
+   [tenant isolation checks](tenant-isolation.md); record outcomes, not
+   credential or metadata contents. Treat a failure to resolve a test target
+   as inconclusive, not as evidence of blocked connectivity.
+4. Attach only sanitized results: environment, commit, template release,
+   image references and digests, startup/ready timestamps, node-vs-workspace
+   source of the evidence, and the reachability results. Keep the gate open
+   for any backend or role not exercised.
+
+There is no workspace-wide public egress ban for this gate. Public task
+access is intentional; the tenant, metadata, and private-range boundaries
+remain in force.
 
 ## Keep it running
 
