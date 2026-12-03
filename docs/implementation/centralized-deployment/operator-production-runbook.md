@@ -146,8 +146,14 @@ template release, role image references and image digests you will promote:
    connection, Manager runtime registration and credential broker, the Git
    host for checkout, and the GitHub user API when resolving Git identity.
    The Coder agent binary, if downloaded from Coder, is not a role asset.
-   Logs alone show what bootstrap reported, not every network request; mark
-   the network observation as unverified if no per-workspace trace exists.
+   The retired artifact endpoint shares the Manager host and port with the
+   registration and broker calls every workspace makes, so destination-level
+   DNS or flow evidence cannot show it was not called. Record sanitized
+   Manager access-log entries covering the workspace's startup window with
+   their request paths, and confirm none of them is an artifact or bundle
+   path. Logs alone show what bootstrap reported, not every network request;
+   if only destination-level telemetry exists, record this check as
+   unverified rather than as passed.
 3. With the deployed policy unchanged, verify that GitHub and a representative
    public task dependency are reachable from the workspace. Verify it cannot
    reach another test tenant, cloud metadata, or a controlled private-range
