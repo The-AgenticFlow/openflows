@@ -66,15 +66,15 @@ variable "storage_size" {
 }
 
 variable "cpu_request" {
-  description = "CPU requested by the forge pod"
+  description = "CPU the forge pod reserves for scheduling; the limit carries bursts"
   type        = string
-  default     = "1"
+  default     = "250m"
 }
 
 variable "memory_request" {
-  description = "Memory requested by the forge pod"
+  description = "Memory the forge pod reserves for scheduling; the limit carries spikes"
   type        = string
-  default     = "2Gi"
+  default     = "1Gi"
 }
 
 variable "cpu_limit" {

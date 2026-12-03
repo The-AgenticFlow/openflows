@@ -66,15 +66,15 @@ variable "storage_size" {
 }
 
 variable "cpu_request" {
-  description = "CPU requested by the sentinel pod"
+  description = "CPU the sentinel pod reserves for scheduling; the limit carries bursts"
   type        = string
-  default     = "1"
+  default     = "250m"
 }
 
 variable "memory_request" {
-  description = "Memory requested by the sentinel pod"
+  description = "Memory the sentinel pod reserves for scheduling; the limit carries spikes"
   type        = string
-  default     = "2Gi"
+  default     = "1Gi"
 }
 
 variable "cpu_limit" {
