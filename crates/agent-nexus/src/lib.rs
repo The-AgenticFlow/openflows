@@ -795,18 +795,9 @@ Before significant work, read the relevant skill file to understand the workflow
                     }
                 }
 
-                pr_discovery::log_tracked_pr(pr);
-                new_prs.push(pr);
-                pending_prs.push(json!({
-                    "number": pr.number,
-                    "ticket_id": pr.ticket_id,
-                    "head_sha": pr.head_sha,
-                    "head_branch": pr.head_branch,
-                    "base_branch": pr.base_branch,
-                    "title": pr.title,
-                    "mergeable": pr.mergeable,
-                    "has_conflicts": pr.has_conflicts(),
-                }));
+                if pr_discovery::track_pr(&mut pending_prs, pr) {
+                    new_prs.push(pr);
+                }
             }
         }
 

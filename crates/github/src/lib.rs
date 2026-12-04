@@ -4,6 +4,7 @@
 // - REST: Direct API calls (used by Nexus for issue/PR sync and by VESSEL).
 
 pub mod rest;
+mod ticket_id;
 mod token;
 
 #[cfg(test)]

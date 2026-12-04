@@ -17,7 +17,7 @@ use std::time::Duration;
 use tokio::time::sleep;
 use tracing::{debug, info, warn};
 
-mod docs;
+pub(crate) mod docs;
 const MAX_RETRIES: u32 = 3;
 const RETRY_BASE_DELAY: Duration = Duration::from_secs(1);
 
@@ -1323,29 +1323,7 @@ fn is_status_api_forbidden(err: &anyhow::Error) -> bool {
         && (msg.contains("not accessible") || msg.contains("forbidden"))
 }
 
-pub(crate) fn extract_ticket_id(
-    title: &str,
-    body: &Option<String>,
-    branch: &str,
-) -> Option<String> {
-    if let Some(ticket) = docs::docs_branch_ticket(branch) {
-        return ticket;
-    }
-    // Tickets carry arbitrary segments (`T-CI-001`), so match the whole id and not
-    // digits only. `#N` still maps onto `T-N`. Uppercase keeps prose like "T-shirt" out.
-    let ticket = regex::Regex::new(r"\bT-[A-Z0-9]+(?:-[A-Z0-9]+)*\b").ok();
-    let issue = regex::Regex::new(r"#(\d+)").ok();
-
-    for source in [title, body.as_deref().unwrap_or(""), branch] {
-        if let Some(found) = ticket.as_ref().and_then(|re| re.find(source)) {
-            return Some(found.as_str().to_string());
-        }
-        if let Some(caps) = issue.as_ref().and_then(|re| re.captures(source)) {
-            return Some(format!("T-{}", &caps[1]));
-        }
-    }
-    None
-}
+pub(crate) use crate::ticket_id::extract_ticket_id;
 
 fn tail_log(log: &str, max_lines: usize) -> String {
     let lines: Vec<&str> = log.lines().collect();
