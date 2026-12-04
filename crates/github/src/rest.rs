@@ -1327,21 +1327,19 @@ fn extract_ticket_id(title: &str, body: &Option<String>, branch: &str) -> Option
     if let Some(ticket) = docs::docs_branch_ticket(branch) {
         return ticket;
     }
-    let patterns = [
-        regex::Regex::new(r"T-(\d+)").ok(),
-        regex::Regex::new(r"#(\d+)").ok(),
-    ];
+    // Tickets carry arbitrary segments (`T-CI-001`), so match the whole id and not
+    // digits only. `#N` still maps onto `T-N`. Uppercase keeps prose like "T-shirt" out.
+    let ticket = regex::Regex::new(r"\bT-[A-Z0-9]+(?:-[A-Z0-9]+)*\b").ok();
+    let issue = regex::Regex::new(r"#(\d+)").ok();
 
-    for pattern in patterns.iter().flatten() {
-        if let Some(caps) = pattern.captures(title) {
-            return Some(format!("T-{}", &caps[1]));
+    let sources = std::iter::once(title)
+        .chain(body.as_deref())
+        .chain(std::iter::once(branch));
+    for source in sources {
+        if let Some(found) = ticket.as_ref().and_then(|re| re.find(source)) {
+            return Some(found.as_str().to_string());
         }
-        if let Some(body) = body {
-            if let Some(caps) = pattern.captures(body) {
-                return Some(format!("T-{}", &caps[1]));
-            }
-        }
-        if let Some(caps) = pattern.captures(branch) {
+        if let Some(caps) = issue.as_ref().and_then(|re| re.captures(source)) {
             return Some(format!("T-{}", &caps[1]));
         }
     }
@@ -2484,6 +2482,52 @@ mod lifecycle_ci_tests {
         assert_eq!(
             aggregate_ci_sources(None, Some(CiStatus::Success)),
             CiStatus::Success
+        );
+    }
+}
+
+#[cfg(test)]
+mod ticket_id_tests {
+    use super::extract_ticket_id;
+
+    #[test]
+    fn binds_ticket_ids_with_non_numeric_segments() {
+        assert_eq!(
+            extract_ticket_id("ci: add workflow", &None, "forge/T-CI-001").as_deref(),
+            Some("T-CI-001")
+        );
+        assert_eq!(
+            extract_ticket_id(
+                "ci: add workflow",
+                &Some("per ticket T-CI-001".to_string()),
+                "main"
+            )
+            .as_deref(),
+            Some("T-CI-001")
+        );
+    }
+
+    #[test]
+    fn keeps_numeric_ids_issue_refs_and_docs_branches_working() {
+        assert_eq!(
+            extract_ticket_id("chore: x", &None, "forge/T-123").as_deref(),
+            Some("T-123")
+        );
+        assert_eq!(
+            extract_ticket_id("fix: x", &Some("Closes #5".to_string()), "main").as_deref(),
+            Some("T-5")
+        );
+    }
+
+    #[test]
+    fn ignores_prose_that_is_not_a_ticket() {
+        assert_eq!(
+            extract_ticket_id("docs: t-shirt sizes", &None, "main"),
+            None
+        );
+        assert_eq!(
+            extract_ticket_id("docs: no id here", &Some("nothing".into()), "main"),
+            None
         );
     }
 }

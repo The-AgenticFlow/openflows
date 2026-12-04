@@ -811,6 +811,13 @@ Before significant work, read the relevant skill file to understand the workflow
                     "mergeable": pr.mergeable,
                     "has_conflicts": pr.has_conflicts(),
                 }));
+                if pr.ticket_id.is_none() {
+                    warn!(
+                        pr_number = pr.number,
+                        head_branch = %pr.head_branch,
+                        "Tracked an open PR with no resolvable ticket; VESSEL cannot dispatch a review fix to FORGE until a ticket is bound"
+                    );
+                }
             }
         }
 
