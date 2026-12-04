@@ -123,7 +123,7 @@ if [ ! -f "${ROOT}/Dockerfile.manager" ]; then
 fi
 
 if [ "$PULL" = 1 ]; then
-    if [ "${#BUILD[@]}" -eq 0 ]; then "${COMPOSE[@]}" pull manager console; else "${COMPOSE[@]}" pull console; fi
+    if [ "${#BUILD[@]}" -eq 0 ]; then "${COMPOSE[@]}" pull --ignore-pull-failures manager console; else "${COMPOSE[@]}" pull console; fi
 fi
 "${COMPOSE[@]}" up -d "${BUILD[@]}"
 

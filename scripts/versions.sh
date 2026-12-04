@@ -35,7 +35,7 @@ fi
 
 manager="$(running_image manager)"
 case "$manager" in
-    openflows-manager:local*) manager="$manager, built from this checkout" ;;
+    openflows-manager:local*) manager="$manager, built locally" ;;
 esac
 
 coder_url="$(env_get CODER_URL)"
