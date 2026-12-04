@@ -79,6 +79,15 @@ if [ -f "${SECRET_DIR}/deployment.json" ]; then
 coder_url in ${SECRET_DIR}/deployment.json to http://coder:7080 (back the file up first)."
 fi
 
+# With the local release source the Manager reads the workspace image digest from here. The example file
+# holds a placeholder, and the Manager restarts forever when it is not a real digest.
+if [ "$(env_get OPENFLOWS_RELEASE_SOURCE)" != github ]; then
+    digest="$(env_get OPENFLOWS_WORKSPACE_IMAGE_DIGEST)"
+    printf '%s' "$digest" | grep -qE '^sha256:[0-9a-f]{64}$' || die "OPENFLOWS_WORKSPACE_IMAGE_DIGEST in .env.openflows is not a real digest (${digest:-empty})." \
+"Use the workspace image digest listed under \"Docker images\" in the release notes of the version you run:
+OPENFLOWS_WORKSPACE_IMAGE_DIGEST=sha256:<64 hexadecimal characters>"
+fi
+
 # The Manager container runs as the user who owns the secret files and needs
 # the Docker group to create tenant containers. Set these in .env.openflows to override.
 [ -n "${OPENFLOWS_MANAGER_UID:-$(env_get OPENFLOWS_MANAGER_UID)}" ] || env_set OPENFLOWS_MANAGER_UID "$(id -u)"
@@ -111,8 +120,14 @@ BUILD=(--build)
 if [ ! -f "${ROOT}/Dockerfile.manager" ]; then
     release="$(tr -d '[:space:]' < "${ROOT}/RELEASE_VERSION" 2>/dev/null || true)"
     [ -n "$release" ] || die "No Dockerfile.manager and no RELEASE_VERSION: this is neither a checkout nor a setup kit."
-    [ -n "${OPENFLOWS_MANAGER_IMAGE:-$(env_get OPENFLOWS_MANAGER_IMAGE)}" ] \
-        || export OPENFLOWS_MANAGER_IMAGE="ghcr.io/the-agenticflow/openflows-manager:${release}"
+    # Saved in .env.openflows so later `docker compose run manager ...` commands use the same image.
+    # An image saved by an earlier kit is replaced; a value you set to something else is kept.
+    current_image="${OPENFLOWS_MANAGER_IMAGE:-$(env_get OPENFLOWS_MANAGER_IMAGE)}"
+    case "$current_image" in
+        ""|ghcr.io/the-agenticflow/openflows-manager:*)
+            env_set OPENFLOWS_MANAGER_IMAGE "ghcr.io/the-agenticflow/openflows-manager:${release}"
+            unset OPENFLOWS_MANAGER_IMAGE ;;
+    esac
     if [ -z "${CONSOLE_IMAGE_TAG:-$(env_get CONSOLE_IMAGE_TAG)}" ] && [ -s "${ROOT}/CONSOLE_VERSION" ]; then
         export CONSOLE_IMAGE_TAG="$(tr -d '[:space:]' < "${ROOT}/CONSOLE_VERSION")"
     fi
@@ -125,7 +140,24 @@ fi
 if [ "$PULL" = 1 ]; then
     if [ "${#BUILD[@]}" -eq 0 ]; then "${COMPOSE[@]}" pull --ignore-pull-failures manager console; else "${COMPOSE[@]}" pull console; fi
 fi
-"${COMPOSE[@]}" up -d "${BUILD[@]}"
+# A fresh install has no master key yet, so the Manager cannot start until setup has run. Start
+# what setup needs, run setup and doctor once, then start everything.
+if [ ! -s "${SECRET_DIR}/master-key" ]; then
+    printf 'First start: running one-time setup.\n'
+    if [ "${#BUILD[@]}" -eq 0 ]; then "${COMPOSE[@]}" up -d coder openflows-db redis; else "${COMPOSE[@]}" up -d "${BUILD[@]}" coder openflows-db redis; fi
+    coder_url="$(env_get CODER_URL)"
+    printf 'Waiting for Coder'
+    for _ in $(seq 1 90); do
+        curl -fs -m 3 "${coder_url%/}/api/v2/buildinfo" >/dev/null 2>&1 && break
+        printf '.'; sleep 2
+    done
+    printf '\n'
+    "${COMPOSE[@]}" run --rm manager setup || die "Manager setup failed." "Fix the error above, then run ./scripts/up.sh again."
+    "${COMPOSE[@]}" run --rm manager doctor || die "Manager doctor found problems." "Fix them, then run ./scripts/up.sh again."
+fi
+
+# Bash 3.2 (macOS) fails on the expansion of an empty array under set -u, so branch on its length.
+if [ "${#BUILD[@]}" -eq 0 ]; then "${COMPOSE[@]}" up -d; else "${COMPOSE[@]}" up -d "${BUILD[@]}"; fi
 
 printf 'Waiting for the Manager'
 for _ in $(seq 1 90); do

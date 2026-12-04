@@ -63,6 +63,14 @@ passwords, the GitHub App ID, slug and client ID, and
 `OPENFLOWS_RELEASE_NAME` (any new name, see "Switch versions"). For
 plain `http://localhost` also add `OPENFLOWS_AUTH_ALLOW_LOOPBACK=true`.
 
+Also set `OPENFLOWS_WORKSPACE_IMAGE_DIGEST` to the workspace image digest of your
+release. It is listed under "Docker images" in the release notes. The example file
+holds a placeholder, and `up.sh` stops with a message if it is not a real digest
+(`sha256:` and 64 hexadecimal characters).
+
+Note the address in `OPENFLOWS_CODER_BOOTSTRAP_EMAIL`. Setup creates the first Coder
+administrator with it (step 5).
+
 Create the secret files exactly as in
 `docs/implementation/centralized-deployment/operator-local-runbook.md`, step 2
 (`.openflows/secrets/` with `coder-hook-secret`, `github-client-secret`,
@@ -75,9 +83,12 @@ Create the secret files exactly as in
 ./scripts/up.sh
 ```
 
-In a kit it pulls the release's Manager image and the pinned Console tag, starts
-Coder, the databases, Redis, the relay, the Manager and the Console, waits until
-they answer, and prints the versions that are running:
+In a kit it pulls the release's Manager image (and saves its name in
+`.env.openflows`, so the Compose commands you run later use the same one) and the
+pinned Console tag. On the first start it also runs the one-time Manager `setup` and
+`doctor` for you, because the Manager cannot start before setup has created its keys.
+It then starts Coder, the databases, Redis, the relay, the Manager and the Console,
+waits until they answer, and prints the versions that are running:
 
 ```text
 OpenFlows versions
@@ -89,18 +100,17 @@ OpenFlows versions
   Workspace image  from the release manifest
 ```
 
-Run the one-time setup and checks, then restart the Manager:
+To run setup or the checks yourself later:
 
 ```sh
-docker compose --env-file .env.openflows -f deployment.compose.yml run --rm manager setup
 docker compose --env-file .env.openflows -f deployment.compose.yml run --rm manager doctor
-docker compose --env-file .env.openflows -f deployment.compose.yml restart manager
 ```
 
 ## 5. Add the licence and use the Console
 
-1. Sign in to Coder at `http://localhost:7080` as `platform-admin@openflows.local`.
-   The password is in `.openflows/secrets/coder-bootstrap-password`.
+1. Sign in to Coder at `http://localhost:7080` as the address you set in
+   `OPENFLOWS_CODER_BOOTSTRAP_EMAIL` (`platform-admin@example.com` in the example
+   file). The password is in `.openflows/secrets/coder-bootstrap-password`.
 2. Open Deployment, Licenses, Add license, and add your key.
 3. Open the Console at `http://localhost:3000`, sign in with GitHub, and create
    an organization.
@@ -155,6 +165,7 @@ docker compose --env-file .env.openflows -f deployment.compose.yml down -v    # 
 | `public origin requires HTTPS; HTTP requires explicit loopback development` | Add `OPENFLOWS_AUTH_ALLOW_LOOPBACK=true` for `http://localhost`. |
 | `Multiple Organizations is a Premium feature` | Add a Coder Premium licence (step 5). |
 | `differs from the immutable release already stored` | Use a new `OPENFLOWS_RELEASE_NAME`. |
+| `OPENFLOWS_WORKSPACE_IMAGE_DIGEST ... is not a real digest` | Set the digest from the release notes (step 3). |
 | `deployment URLs differ from saved setup state` | Put the URL back, or start from a clean install. |
 | `redirect_uri is not associated with this application` | Add the missing callback URL to the GitHub App. |
 | `Bind for 127.0.0.1:3000 failed: port is already allocated` | Something else uses port 3000. Stop it first. |
