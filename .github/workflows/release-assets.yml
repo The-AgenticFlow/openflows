@@ -32,6 +32,11 @@ on:
         type: boolean
         required: false
         default: false
+      console_image_tag:
+        description: 'Console image tag this release pins in its setup kit (develop until the Console publishes versions)'
+        type: string
+        required: false
+        default: 'develop'
 
 concurrency:
   group: release-assets-${{ inputs.version }}
@@ -235,6 +240,7 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
       TAG: openflows-${{ inputs.version }}
+      CONSOLE_IMAGE_TAG: ${{ inputs.console_image_tag }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -262,8 +268,13 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s\n' "${VERSION}" > RELEASE_VERSION
+          if ! printf '%s' "${CONSOLE_IMAGE_TAG}" | grep -qE '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'; then
+            echo "::error::Invalid Console image tag '${CONSOLE_IMAGE_TAG}'"
+            exit 1
+          fi
+          printf '%s\n' "${CONSOLE_IMAGE_TAG}" > CONSOLE_VERSION
           tar -czf "dist/${TAG}-setup.tar.gz" --transform "s,^,${TAG}/," \
-            RELEASE_VERSION .env.example deploy/local docker-compose*.yml \
+            RELEASE_VERSION CONSOLE_VERSION .env.example deploy/local docker-compose*.yml \
             scripts/setup.sh scripts/setup-release.sh scripts/prod.sh scripts/console.sh scripts/connected-local-github.py
           cd dist
           sha256sum "${TAG}-setup.tar.gz" > "${TAG}-setup.tar.gz.sha256"
