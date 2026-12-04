@@ -1323,7 +1323,11 @@ fn is_status_api_forbidden(err: &anyhow::Error) -> bool {
         && (msg.contains("not accessible") || msg.contains("forbidden"))
 }
 
-fn extract_ticket_id(title: &str, body: &Option<String>, branch: &str) -> Option<String> {
+pub(crate) fn extract_ticket_id(
+    title: &str,
+    body: &Option<String>,
+    branch: &str,
+) -> Option<String> {
     if let Some(ticket) = docs::docs_branch_ticket(branch) {
         return ticket;
     }
@@ -1332,10 +1336,7 @@ fn extract_ticket_id(title: &str, body: &Option<String>, branch: &str) -> Option
     let ticket = regex::Regex::new(r"\bT-[A-Z0-9]+(?:-[A-Z0-9]+)*\b").ok();
     let issue = regex::Regex::new(r"#(\d+)").ok();
 
-    let sources = std::iter::once(title)
-        .chain(body.as_deref())
-        .chain(std::iter::once(branch));
-    for source in sources {
+    for source in [title, body.as_deref().unwrap_or(""), branch] {
         if let Some(found) = ticket.as_ref().and_then(|re| re.find(source)) {
             return Some(found.as_str().to_string());
         }
@@ -2482,52 +2483,6 @@ mod lifecycle_ci_tests {
         assert_eq!(
             aggregate_ci_sources(None, Some(CiStatus::Success)),
             CiStatus::Success
-        );
-    }
-}
-
-#[cfg(test)]
-mod ticket_id_tests {
-    use super::extract_ticket_id;
-
-    #[test]
-    fn binds_ticket_ids_with_non_numeric_segments() {
-        assert_eq!(
-            extract_ticket_id("ci: add workflow", &None, "forge/T-CI-001").as_deref(),
-            Some("T-CI-001")
-        );
-        assert_eq!(
-            extract_ticket_id(
-                "ci: add workflow",
-                &Some("per ticket T-CI-001".to_string()),
-                "main"
-            )
-            .as_deref(),
-            Some("T-CI-001")
-        );
-    }
-
-    #[test]
-    fn keeps_numeric_ids_issue_refs_and_docs_branches_working() {
-        assert_eq!(
-            extract_ticket_id("chore: x", &None, "forge/T-123").as_deref(),
-            Some("T-123")
-        );
-        assert_eq!(
-            extract_ticket_id("fix: x", &Some("Closes #5".to_string()), "main").as_deref(),
-            Some("T-5")
-        );
-    }
-
-    #[test]
-    fn ignores_prose_that_is_not_a_ticket() {
-        assert_eq!(
-            extract_ticket_id("docs: t-shirt sizes", &None, "main"),
-            None
-        );
-        assert_eq!(
-            extract_ticket_id("docs: no id here", &Some("nothing".into()), "main"),
-            None
         );
     }
 }

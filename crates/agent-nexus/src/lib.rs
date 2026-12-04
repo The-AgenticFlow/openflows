@@ -30,6 +30,7 @@ use tracing::{debug, error, info, warn};
 
 pub mod a2a;
 pub mod hooks;
+mod pr_discovery;
 mod role_traits;
 pub(crate) use role_traits::RoleTraits;
 mod lore;
@@ -794,12 +795,7 @@ Before significant work, read the relevant skill file to understand the workflow
                     }
                 }
 
-                info!(
-                    pr_number = pr.number,
-                    ticket_id = ?pr.ticket_id,
-                    title = %pr.title,
-                    "Discovered untracked open PR on GitHub — adding to pending_prs"
-                );
+                pr_discovery::log_tracked_pr(pr);
                 new_prs.push(pr);
                 pending_prs.push(json!({
                     "number": pr.number,
@@ -811,13 +807,6 @@ Before significant work, read the relevant skill file to understand the workflow
                     "mergeable": pr.mergeable,
                     "has_conflicts": pr.has_conflicts(),
                 }));
-                if pr.ticket_id.is_none() {
-                    warn!(
-                        pr_number = pr.number,
-                        head_branch = %pr.head_branch,
-                        "Tracked an open PR with no resolvable ticket; VESSEL cannot dispatch a review fix to FORGE until a ticket is bound"
-                    );
-                }
             }
         }
 
