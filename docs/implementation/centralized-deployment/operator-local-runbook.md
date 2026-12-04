@@ -44,6 +44,16 @@ OPENFLOWS_AUTH_ALLOW_LOOPBACK=true
 Use port 3000 (the Console) for the OpenFlows callback URLs, because the
 Console forwards `/auth` and `/api/v1` to Manager.
 
+### From a release setup kit
+
+The release's setup kit carries this runbook, `deployment.compose.yml`,
+`.env.openflows.example` and `scripts/up.sh`, so you need no checkout. In a kit,
+`./scripts/up.sh` does not build the Manager: it runs that release's Manager
+image and the Console version the release pinned (`CONSOLE_VERSION`). Choose the
+release by downloading its kit. Everything else below is the same. This is a
+separate path from `setup.sh`, which keeps running without a Coder licence and
+without the Console.
+
 ## 1. Configure
 
 From the repository root:

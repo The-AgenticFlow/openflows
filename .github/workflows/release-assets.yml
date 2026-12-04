@@ -274,8 +274,9 @@ jobs:
           fi
           printf '%s\n' "${CONSOLE_IMAGE_TAG}" > CONSOLE_VERSION
           tar -czf "dist/${TAG}-setup.tar.gz" --transform "s,^,${TAG}/," \
-            RELEASE_VERSION CONSOLE_VERSION .env.example deploy/local docker-compose*.yml \
-            scripts/setup.sh scripts/setup-release.sh scripts/prod.sh scripts/console.sh scripts/connected-local-github.py
+            RELEASE_VERSION CONSOLE_VERSION .env.example .env.openflows.example deploy/local \
+            docker-compose*.yml deployment.compose.yml \
+            docs/implementation/centralized-deployment/operator-local-runbook.md scripts/up.sh scripts/setup.sh scripts/setup-release.sh scripts/prod.sh scripts/console.sh scripts/connected-local-github.py
           cd dist
           sha256sum "${TAG}-setup.tar.gz" > "${TAG}-setup.tar.gz.sha256"
 

@@ -5,6 +5,9 @@
 #   ./scripts/up.sh           start (or update) everything
 #   ./scripts/up.sh --pull    also fetch a newer Console image first
 #
+# In a release setup kit (no source) it runs the release's Manager image and the Console tag
+# pinned in CONSOLE_VERSION instead of building the Manager.
+#
 # This wraps `docker compose -f deployment.compose.yml up -d` and does the host
 # preparation that command cannot do on its own: it detects the user and
 # Docker group ids the Manager container must run as, creates the provisioner
@@ -102,8 +105,27 @@ fi
 # A Console started separately by ./scripts/console.sh holds port 3000; Compose runs its own.
 docker rm -f openflows-console >/dev/null 2>&1 || true
 
-[ "$PULL" = 0 ] || "${COMPOSE[@]}" pull console
-"${COMPOSE[@]}" up -d --build
+# From a release setup kit there is no source to build: run the release's own images, with the
+# Console tag the release pinned. A value already in the environment or .env.openflows wins.
+BUILD=(--build)
+if [ ! -f "${ROOT}/Dockerfile.manager" ]; then
+    release="$(tr -d '[:space:]' < "${ROOT}/RELEASE_VERSION" 2>/dev/null || true)"
+    [ -n "$release" ] || die "No Dockerfile.manager and no RELEASE_VERSION: this is neither a checkout nor a setup kit."
+    [ -n "${OPENFLOWS_MANAGER_IMAGE:-$(env_get OPENFLOWS_MANAGER_IMAGE)}" ] \
+        || export OPENFLOWS_MANAGER_IMAGE="ghcr.io/the-agenticflow/openflows-manager:${release}"
+    if [ -z "${CONSOLE_IMAGE_TAG:-$(env_get CONSOLE_IMAGE_TAG)}" ] && [ -s "${ROOT}/CONSOLE_VERSION" ]; then
+        export CONSOLE_IMAGE_TAG="$(tr -d '[:space:]' < "${ROOT}/CONSOLE_VERSION")"
+    fi
+    BUILD=()
+    PULL=1
+    printf 'Release %s: Manager %s, Console tag %s.\n' "$release" \
+        "${OPENFLOWS_MANAGER_IMAGE:-$(env_get OPENFLOWS_MANAGER_IMAGE)}" "${CONSOLE_IMAGE_TAG:-$(env_get CONSOLE_IMAGE_TAG)}"
+fi
+
+if [ "$PULL" = 1 ]; then
+    if [ "${#BUILD[@]}" -eq 0 ]; then "${COMPOSE[@]}" pull manager console; else "${COMPOSE[@]}" pull console; fi
+fi
+"${COMPOSE[@]}" up -d "${BUILD[@]}"
 
 printf 'Waiting for the Manager'
 for _ in $(seq 1 90); do
