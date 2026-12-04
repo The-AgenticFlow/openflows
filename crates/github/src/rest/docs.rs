@@ -16,7 +16,7 @@ pub(super) struct PrFileResponse {
 /// `Some(ticket)` for a LORE docs branch, which names its ticket exactly: free
 /// text in a docs PR title (which may mention other tickets) must never
 /// override it. `None` for any other branch.
-pub(super) fn docs_branch_ticket(branch: &str) -> Option<Option<String>> {
+pub(crate) fn docs_branch_ticket(branch: &str) -> Option<Option<String>> {
     branch
         .starts_with(config::docs_lifecycle::DOCS_BRANCH_PREFIX)
         .then(|| config::docs_lifecycle::ticket_from_docs_branch(branch).map(str::to_string))
