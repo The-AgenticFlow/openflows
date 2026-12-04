@@ -30,6 +30,7 @@ use tracing::{debug, error, info, warn};
 
 pub mod a2a;
 pub mod hooks;
+mod pr_discovery;
 mod role_traits;
 pub(crate) use role_traits::RoleTraits;
 mod lore;
@@ -794,23 +795,9 @@ Before significant work, read the relevant skill file to understand the workflow
                     }
                 }
 
-                info!(
-                    pr_number = pr.number,
-                    ticket_id = ?pr.ticket_id,
-                    title = %pr.title,
-                    "Discovered untracked open PR on GitHub — adding to pending_prs"
-                );
-                new_prs.push(pr);
-                pending_prs.push(json!({
-                    "number": pr.number,
-                    "ticket_id": pr.ticket_id,
-                    "head_sha": pr.head_sha,
-                    "head_branch": pr.head_branch,
-                    "base_branch": pr.base_branch,
-                    "title": pr.title,
-                    "mergeable": pr.mergeable,
-                    "has_conflicts": pr.has_conflicts(),
-                }));
+                if pr_discovery::track_pr(&mut pending_prs, pr) {
+                    new_prs.push(pr);
+                }
             }
         }
 

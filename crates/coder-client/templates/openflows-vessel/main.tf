@@ -170,6 +170,12 @@ resource "coder_agent" "main" {
     # Role settings: the BASE role selects the role assets and Redis keys.
     OF_ROLE="${local.role}"
     OF_REPO_URL="${local.repo_url}"
+
+    # Hosted assets must be installed from the pinned image, never fetched.
+    if of_hosted && ! command -v openflows-runtime >/dev/null 2>&1; then
+      echo "FATAL: hosted workspace without openflows-runtime: the pinned image must carry the role assets" >&2
+      exit 1
+    fi
     # VESSEL never commits: GitHub access is optional and it needs no author
     # identity.
     OF_GITHUB_ACCESS=optional

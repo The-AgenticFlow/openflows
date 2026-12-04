@@ -248,8 +248,14 @@ resource "coder_agent" "main" {
     OF_RUNTIME_SECRET_REF="${data.coder_parameter.runtime_secret_ref.value}"
     OF_REPO_URL="${data.coder_parameter.repo_url.value}"
 
-    # Nexus owns the tenant's seed checkout inside its own PVC and delivers what
-    # workers need through the Manager; there is no shared volume on this backend.
+    # Hosted assets must be installed from the pinned image, never fetched.
+    if of_hosted && ! command -v openflows-runtime >/dev/null 2>&1; then
+      echo "FATAL: hosted workspace without openflows-runtime: the pinned image must carry the role assets" >&2
+      exit 1
+    fi
+
+    # Nexus checks out its repository on its own PVC; workers use their own
+    # brokered credentials and do not share a seed volume on this backend.
     of_bootstrap_controller CODER_CHAT_HOOK_SECRET=hook_key CODER_CHAT_HOOK_URL=hook_url
     # The controller uses this Manager runtime session for hosted control-plane
     # calls; Coder user credentials never reach the workspace.
