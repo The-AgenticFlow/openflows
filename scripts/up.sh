@@ -149,3 +149,5 @@ Everything is running.
   Manager   http://127.0.0.1:3002
   Coder     $(env_get CODER_URL)
 EOF
+
+"${ROOT}/scripts/versions.sh" || true

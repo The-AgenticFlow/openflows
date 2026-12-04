@@ -276,7 +276,8 @@ jobs:
           tar -czf "dist/${TAG}-setup.tar.gz" --transform "s,^,${TAG}/," \
             RELEASE_VERSION CONSOLE_VERSION .env.example .env.openflows.example deploy/local \
             docker-compose*.yml deployment.compose.yml \
-            docs/implementation/centralized-deployment/operator-local-runbook.md scripts/up.sh scripts/setup.sh scripts/setup-release.sh scripts/prod.sh scripts/console.sh scripts/connected-local-github.py
+            docs/implementation/centralized-deployment/operator-local-runbook.md \
+            docs/operations/run-the-console-from-a-release.md scripts/up.sh scripts/versions.sh scripts/setup.sh scripts/setup-release.sh scripts/prod.sh scripts/console.sh scripts/connected-local-github.py
           cd dist
           sha256sum "${TAG}-setup.tar.gz" > "${TAG}-setup.tar.gz.sha256"
 

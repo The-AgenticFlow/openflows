@@ -121,7 +121,7 @@ verify_archive() {
 
 # Files setup.sh reads from a setup kit. The scripts it sources or runs, and the Compose
 # files they name, are found by reading setup.sh, so a file moved between scripts is still checked.
-KIT_FILES="RELEASE_VERSION CONSOLE_VERSION .env.example .env.openflows.example deployment.compose.yml scripts/up.sh scripts/setup.sh scripts/console.sh scripts/connected-local-github.py"
+KIT_FILES="RELEASE_VERSION CONSOLE_VERSION .env.example .env.openflows.example deployment.compose.yml scripts/up.sh scripts/versions.sh scripts/setup.sh scripts/console.sh scripts/connected-local-github.py"
 
 # kit_scripts DIR sourced|run: the scripts setup.sh loads with `source`, or runs as programs.
 kit_scripts() {

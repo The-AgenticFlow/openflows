@@ -52,7 +52,8 @@ The release's setup kit carries this runbook, `deployment.compose.yml`,
 image and the Console version the release pinned (`CONSOLE_VERSION`). Choose the
 release by downloading its kit. Everything else below is the same. This is a
 separate path from `setup.sh`, which keeps running without a Coder licence and
-without the Console.
+without the Console. A step-by-step guide, including how to switch versions,
+is in [Run OpenFlows with the Console from a release](../../operations/run-the-console-from-a-release.md).
 
 ## 1. Configure
 
