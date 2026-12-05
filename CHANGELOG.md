@@ -5,8 +5,23 @@ All notable changes to this project will be documented in this file.
 
 ## [1.9.3] - 2026-12-05
 
-**Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-1.9.2...openflows-1.9.3
+### Bug fixes
 
+- GitHub: Bind a PR to tickets whose id is not T-<digits> (8a136c1) (@onelrian)
+- GitHub: Bind a PR to tickets whose id is not T-<digits> (7a8e653) (@onelrian)
+- Hosted: Require role assets from the pinned workspace image ([#630](https://github.com/The-AgenticFlow/openflows/pull/630)) (651325b) (@onelrian)
+- Nexus: Skip unresolved PRs and prefer explicit ticket ids (8e87f4f) (@onelrian)
+
+### Chores
+
+- Runtime: Reserve 250m and 1Gi for forge and sentinel workspaces (9d1398e) (@onelrian)
+
+
+### Contributors
+
+- @onelrian
+
+**Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-1.9.2...openflows-1.9.3
 
 ## [1.9.2] - 2026-12-02
 
@@ -32,12 +47,6 @@ All notable changes to this project will be documented in this file.
 ### Chores
 
 - Remove stale root files and build artifacts (37bf4ee) (@Christiantyemele)
-
-
-### Contributors
-
-- @Christiantyemele
-- @onelrian
 
 **Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-1.9.1...openflows-1.9.2
 
