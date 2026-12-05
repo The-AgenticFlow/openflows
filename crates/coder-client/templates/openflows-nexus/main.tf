@@ -235,6 +235,12 @@ resource "coder_agent" "main" {
     OF_RUNTIME_SECRET_REF="${data.coder_parameter.runtime_secret_ref.value}"
     OF_REPO_URL="${data.coder_parameter.repo_url.value}"
 
+    # Hosted assets must be installed from the pinned image, never fetched.
+    if of_hosted && ! command -v openflows-runtime >/dev/null 2>&1; then
+      echo "FATAL: hosted workspace without openflows-runtime: the pinned image must carry the role assets" >&2
+      exit 1
+    fi
+
     # Nexus owns the tenant artifacts volume (local mode) and seeds the golden
     # checkout workers copy. Hosted Nexus also receives the tenant's lifecycle
     # hook key and URL from the runtime secret.

@@ -66,15 +66,15 @@ variable "storage_size" {
 }
 
 variable "cpu_request" {
-  description = "CPU requested by the sentinel pod"
+  description = "CPU the sentinel pod reserves for scheduling; the limit carries bursts"
   type        = string
-  default     = "1"
+  default     = "250m"
 }
 
 variable "memory_request" {
-  description = "Memory requested by the sentinel pod"
+  description = "Memory the sentinel pod reserves for scheduling; the limit carries spikes"
   type        = string
-  default     = "2Gi"
+  default     = "1Gi"
 }
 
 variable "cpu_limit" {
@@ -245,6 +245,12 @@ resource "coder_agent" "main" {
     # reads heartbeats under.
     OF_ROLE="sentinel"
     OF_REPO_URL="${data.coder_parameter.repo_url.value}"
+
+    # Hosted assets must be installed from the pinned image, never fetched.
+    if of_hosted && ! command -v openflows-runtime >/dev/null 2>&1; then
+      echo "FATAL: hosted workspace without openflows-runtime: the pinned image must carry the role assets" >&2
+      exit 1
+    fi
     # SENTINEL reviews and never pushes: GitHub access is optional and it needs
     # no author identity.
     OF_GITHUB_ACCESS=optional

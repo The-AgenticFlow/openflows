@@ -176,6 +176,12 @@ resource "coder_agent" "main" {
     # Role settings: the BASE role selects the role assets and Redis keys.
     OF_ROLE="${local.role}"
     OF_REPO_URL="${local.repo_url}"
+
+    # Hosted assets must be installed from the pinned image, never fetched.
+    if of_hosted && ! command -v openflows-runtime >/dev/null 2>&1; then
+      echo "FATAL: hosted workspace without openflows-runtime: the pinned image must carry the role assets" >&2
+      exit 1
+    fi
     # LORE commits and pushes its docs branch, so it needs an author identity.
     # Without a token yet, keep booting: the identity is set on the next start.
     OF_GITHUB_ACCESS=optional

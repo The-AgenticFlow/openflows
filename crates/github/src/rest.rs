@@ -17,7 +17,7 @@ use std::time::Duration;
 use tokio::time::sleep;
 use tracing::{debug, info, warn};
 
-mod docs;
+pub(crate) mod docs;
 const MAX_RETRIES: u32 = 3;
 const RETRY_BASE_DELAY: Duration = Duration::from_secs(1);
 
@@ -1323,30 +1323,7 @@ fn is_status_api_forbidden(err: &anyhow::Error) -> bool {
         && (msg.contains("not accessible") || msg.contains("forbidden"))
 }
 
-fn extract_ticket_id(title: &str, body: &Option<String>, branch: &str) -> Option<String> {
-    if let Some(ticket) = docs::docs_branch_ticket(branch) {
-        return ticket;
-    }
-    let patterns = [
-        regex::Regex::new(r"T-(\d+)").ok(),
-        regex::Regex::new(r"#(\d+)").ok(),
-    ];
-
-    for pattern in patterns.iter().flatten() {
-        if let Some(caps) = pattern.captures(title) {
-            return Some(format!("T-{}", &caps[1]));
-        }
-        if let Some(body) = body {
-            if let Some(caps) = pattern.captures(body) {
-                return Some(format!("T-{}", &caps[1]));
-            }
-        }
-        if let Some(caps) = pattern.captures(branch) {
-            return Some(format!("T-{}", &caps[1]));
-        }
-    }
-    None
-}
+pub(crate) use crate::ticket_id::extract_ticket_id;
 
 fn tail_log(log: &str, max_lines: usize) -> String {
     let lines: Vec<&str> = log.lines().collect();
