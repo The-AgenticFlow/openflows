@@ -3,6 +3,11 @@
 All notable changes to this project will be documented in this file.
 <!-- markdownlint-disable line-length no-bare-urls ul-style emphasis-style -->
 
+## [1.9.3] - 2026-12-05
+
+**Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-1.9.2...openflows-1.9.3
+
+
 ## [1.9.2] - 2026-12-02
 
 ### Bug fixes
