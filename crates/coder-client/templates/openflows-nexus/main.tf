@@ -311,7 +311,43 @@ resource "docker_volume" "golden" {
   name  = "openflows-golden-${data.coder_parameter.tenant.value}"
 }
 
+# The release packager writes this immutable pin for externally supplied programs.
+locals {
+  program_pin   = "${path.module}/openflows-program-digest"
+  program_image = fileexists(local.program_pin) ? "ghcr.io/the-agenticflow/openflows-workspace@${file(local.program_pin)}" : ""
+}
+
+resource "docker_volume" "programs" {
+  count = local.program_image == "" ? 0 : 1
+  name  = "openflows-programs-${data.coder_workspace.me.id}-${sha256(local.program_image)}"
+}
+
+# Docker copies the pinned image's directory into the empty volume before true runs.
+resource "docker_container" "seed_programs" {
+  count        = length(docker_volume.programs)
+  name         = docker_volume.programs[count.index].name
+  image        = local.program_image
+  platform     = "linux/amd64"
+  entrypoint   = ["/bin/true"]
+  must_run     = false
+  network_mode = "none"
+  volumes {
+    volume_name    = docker_volume.programs[count.index].name
+    container_path = "/opt/openflows/programs"
+  }
+}
+
 resource "docker_container" "workspace" {
+  depends_on = [docker_container.seed_programs]
+  dynamic "volumes" {
+    for_each = docker_volume.programs
+    content {
+      volume_name    = volumes.value.name
+      container_path = "/opt/openflows/programs"
+      read_only      = true
+    }
+  }
+
   count = data.coder_workspace.me.start_count
   name  = "openflows-nexus-${data.coder_workspace.me.id}"
   image = data.coder_parameter.workspace_image_digest.value != "" ? "${data.coder_parameter.workspace_image_repository.value}@${data.coder_parameter.workspace_image_digest.value}" : var.workspace_image
