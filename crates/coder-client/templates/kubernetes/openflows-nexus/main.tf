@@ -343,6 +343,12 @@ resource "kubernetes_service_v1" "relay" {
   }
 }
 
+# The release packager writes this immutable pin for externally supplied programs.
+locals {
+  program_pin   = "${path.module}/openflows-program-digest"
+  program_image = fileexists(local.program_pin) ? "ghcr.io/the-agenticflow/openflows-workspace@${file(local.program_pin)}" : ""
+}
+
 resource "kubernetes_deployment_v1" "workspace" {
   count = data.coder_workspace.me.start_count
 
@@ -436,7 +442,40 @@ resource "kubernetes_deployment_v1" "workspace" {
           }
         }
 
+        dynamic "init_container" {
+          for_each = local.program_image == "" ? [] : [local.program_image]
+          content {
+            name    = "stage-programs"
+            image   = init_container.value
+            command = ["cp", "/usr/local/bin/openflows", "/usr/local/bin/openflows-harness", "/programs/"]
+            security_context {
+              allow_privilege_escalation = false
+              capabilities {
+                drop = ["ALL"]
+              }
+            }
+            volume_mount {
+              name       = "programs"
+              mount_path = "/programs"
+            }
+          }
+        }
+        dynamic "volume" {
+          for_each = local.program_image == "" ? [] : [1]
+          content {
+            name = "programs"
+            empty_dir {}
+          }
+        }
         container {
+          dynamic "volume_mount" {
+            for_each = local.program_image == "" ? [] : [1]
+            content {
+              name       = "programs"
+              mount_path = "/opt/openflows/programs"
+              read_only  = true
+            }
+          }
           name  = "nexus"
           image = local.image
 

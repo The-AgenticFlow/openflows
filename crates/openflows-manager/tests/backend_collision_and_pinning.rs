@@ -68,6 +68,7 @@ fn build_dual_backend_artifacts(release_name: &str) -> (ReleaseArtifacts, tempfi
     }
 
     let manifest = TemplateManifest {
+        program_image_digest: None,
         schema_version: TemplateManifest::CURRENT_V2_SCHEMA_VERSION,
         release: release_name.to_string(),
         required_roles: Role::ALL.to_vec(),

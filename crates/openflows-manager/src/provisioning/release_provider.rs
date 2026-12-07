@@ -7,12 +7,12 @@
 //! before the release is imported.
 
 use crate::error::ManagerError;
+use crate::templates::archive::build_program_archive;
 use crate::templates::backend::{
     is_valid_image_digest, validate_architecture, DEFAULT_ARCHITECTURE,
 };
 use crate::templates::packaging::{
-    build_deterministic_archive, validate_archive, verify_archive_digest, Role, RoleManifestEntry,
-    TemplateManifest,
+    validate_archive, verify_archive_digest, Role, RoleManifestEntry, TemplateManifest,
 };
 use crate::templates::service::ReleaseArtifacts;
 use crate::templates::{
@@ -60,6 +60,7 @@ pub struct ReleaseProvider {
     workspace_runtime_manifest_path: Option<PathBuf>,
     workspace_runtime_manifest_sha256: Option<String>,
     allow_candidate_runtime: bool,
+    program_image_digest: Option<String>,
     mode_override: Option<crate::config::Mode>,
 }
 
@@ -86,6 +87,7 @@ impl ReleaseProvider {
             workspace_runtime_manifest_path,
             workspace_runtime_manifest_sha256,
             allow_candidate_runtime,
+            program_image_digest: non_empty_env("OPENFLOWS_PROGRAM_IMAGE_DIGEST"),
             mode_override: None,
         })
     }
@@ -105,6 +107,7 @@ impl ReleaseProvider {
             workspace_runtime_manifest_path: None,
             workspace_runtime_manifest_sha256: None,
             allow_candidate_runtime: false,
+            program_image_digest: non_empty_env("OPENFLOWS_PROGRAM_IMAGE_DIGEST"),
             mode_override: None,
         }
     }
@@ -165,13 +168,14 @@ impl ReleaseProvider {
                     backend
                 ))
             })?;
-            let archive = build_deterministic_archive(&dir).map_err(|e| {
-                ReleaseProviderError(format!(
-                    "failed to package role '{}' ({}): {e}",
-                    role.as_str(),
-                    backend
-                ))
-            })?;
+            let archive = build_program_archive(&dir, manifest.program_image_digest.as_deref())
+                .map_err(|e| {
+                    ReleaseProviderError(format!(
+                        "failed to package role '{}' ({}): {e}",
+                        role.as_str(),
+                        backend
+                    ))
+                })?;
             validate_archive(&archive).map_err(|e| {
                 ReleaseProviderError(format!(
                     "packaged role '{}' ({}) failed validation: {e}",
@@ -280,6 +284,11 @@ impl ReleaseProvider {
             }
             let runtime_manifest = WorkspaceRuntimeManifest::parse(&runtime_bytes)
                 .map_err(|e| ReleaseProviderError(e.to_string()))?;
+            if runtime_manifest.programs.is_some() != manifest.program_image_digest.is_some() {
+                return Err(ReleaseProviderError(
+                    "runtime program contract and template program image pin disagree".into(),
+                ));
+            }
             let target = crate::provisioning::selection::release_target(&backend, mode)
                 .map_err(|e| ReleaseProviderError(e.to_string()))?;
             let options = WorkspaceRuntimeCompatibilityOptions {
@@ -299,6 +308,7 @@ impl ReleaseProvider {
     }
 
     fn build_manifest_from_source(&self) -> Result<Vec<u8>, ReleaseProviderError> {
+        let program_image_digest = self.program_image_digest.clone();
         let image_digest = non_empty_env("OPENFLOWS_WORKSPACE_IMAGE_DIGEST");
         if let Some(digest) = image_digest.as_deref() {
             if !is_valid_image_digest(digest) {
@@ -342,9 +352,10 @@ impl ReleaseProvider {
                         role.as_str()
                     ))
                 })?;
-            let archive = build_deterministic_archive(&dir).map_err(|e| {
-                ReleaseProviderError(format!("failed to package role '{}': {e}", role.as_str()))
-            })?;
+            let archive =
+                build_program_archive(&dir, program_image_digest.as_deref()).map_err(|e| {
+                    ReleaseProviderError(format!("failed to package role '{}': {e}", role.as_str()))
+                })?;
             let sha256 = crate::templates::packaging::sha256_hex(&archive);
             let archive_name = if is_v2 && has_kubernetes {
                 role.archive_name_for_backend(ProvisionerBackend::Docker)
@@ -375,12 +386,13 @@ impl ReleaseProvider {
                         role.as_str()
                     ))
                 })?;
-                let archive = build_deterministic_archive(&dir).map_err(|e| {
-                    ReleaseProviderError(format!(
-                        "failed to package role '{}' (kubernetes): {e}",
-                        role.as_str()
-                    ))
-                })?;
+                let archive = build_program_archive(&dir, program_image_digest.as_deref())
+                    .map_err(|e| {
+                        ReleaseProviderError(format!(
+                            "failed to package role '{}' (kubernetes): {e}",
+                            role.as_str()
+                        ))
+                    })?;
                 let sha256 = crate::templates::packaging::sha256_hex(&archive);
                 let entry = RoleManifestEntry {
                     role,
@@ -404,6 +416,7 @@ impl ReleaseProvider {
         };
         let manifest = if is_v2 {
             TemplateManifest {
+                program_image_digest,
                 schema_version: TemplateManifest::CURRENT_V2_SCHEMA_VERSION,
                 release: self.release_name.clone(),
                 required_roles,
@@ -623,6 +636,49 @@ mod tests {
             .image_digest
             .as_deref()
             .is_some_and(is_valid_image_digest));
+    }
+
+    #[test]
+    fn external_program_release_round_trips_both_backends() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("runtime.json");
+        let mut runtime: serde_json::Value =
+            serde_json::from_str(&runtime_manifest("candidate", None)).unwrap();
+        runtime["schema_version"] = 3.into();
+        runtime.as_object_mut().unwrap().remove("harness");
+        runtime["programs"] = serde_json::json!({
+            "source":"openflows-release","directory":"/opt/openflows/programs","required":["openflows","openflows-harness"]
+        });
+        std::fs::write(&path, runtime.to_string()).unwrap();
+        let mut provider = provider(Some(&path), true);
+        assert!(provider.load().is_err());
+        let digest = format!("sha256:{}", "ab".repeat(32));
+        provider.program_image_digest = Some(digest.clone());
+        let release = provider.load().unwrap();
+        let manifest_path = dir.path().join("manifest.json");
+        std::fs::write(
+            &manifest_path,
+            release.manifest.to_canonical_json().unwrap(),
+        )
+        .unwrap();
+        provider.manifest_path = Some(manifest_path);
+        provider.program_image_digest = None;
+        let restored = provider.load().unwrap();
+        assert_eq!(
+            restored.manifest.program_image_digest.as_deref(),
+            Some(digest.as_str())
+        );
+        for backend in restored.manifest.backends() {
+            let archive = restored.archive_for(backend, Role::Forge).unwrap();
+            let files = tempfile::tempdir().unwrap();
+            tar::Archive::new(flate2::read::GzDecoder::new(archive))
+                .unpack(files.path())
+                .unwrap();
+            assert_eq!(
+                std::fs::read_to_string(files.path().join("openflows-program-digest")).unwrap(),
+                digest
+            );
+        }
     }
 
     #[test]
