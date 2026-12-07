@@ -262,17 +262,11 @@ impl WorkspaceRuntimeManifest {
         }
         match (self.schema_version, &self.harness, &self.programs) {
             (2, Some(h), None)
-                if h.name == EXPECTED_HARNESS_NAME && !h.openflows_release.trim().is_empty() =>
-            {
-                ()
-            }
+                if h.name == EXPECTED_HARNESS_NAME && !h.openflows_release.trim().is_empty() => {}
             (3, None, Some(p))
                 if p.source == "openflows-release"
                     && p.directory == "/opt/openflows/programs"
-                    && p.required == ["openflows", "openflows-harness"] =>
-            {
-                ()
-            }
+                    && p.required == ["openflows", "openflows-harness"] => {}
             _ => {
                 return Err(ManagerError::InvalidInput(
                     "invalid runtime program contract".into(),
