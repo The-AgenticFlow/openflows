@@ -1,7 +1,7 @@
 //! The immutable workspace artifact bundle.
 //!
 //! These are the files every role workspace needs at boot: the role personas,
-//! the skill and command trees, the standards, and the hooks. They are compiled
+//! the skill and command trees, the standards, and Coder MCP config. They are compiled
 //! into whichever binary ships them, so the controller and the Manager can both
 //! publish the exact bundle of the release that built them.
 //!
@@ -20,93 +20,6 @@ pub struct BundledFile {
 /// Every artifact this release ships, in bundle order.
 pub fn files() -> Vec<BundledFile> {
     vec![
-        // Worker hooks travel with the binary, including packaged deployments.
-        BundledFile {
-            relative_path: "plugin/hooks/forge/post_write_lint.sh",
-            content: include_str!("../../../orchestration/plugin/hooks/forge/post_write_lint.sh"),
-        },
-        BundledFile {
-            relative_path: "plugin/hooks/forge/pre_bash_guard.sh",
-            content: include_str!("../../../orchestration/plugin/hooks/forge/pre_bash_guard.sh"),
-        },
-        BundledFile {
-            relative_path: "plugin/hooks/forge/pre_compact_handoff.sh",
-            content: include_str!(
-                "../../../orchestration/plugin/hooks/forge/pre_compact_handoff.sh"
-            ),
-        },
-        BundledFile {
-            relative_path: "plugin/hooks/forge/pre_write_check.sh",
-            content: include_str!("../../../orchestration/plugin/hooks/forge/pre_write_check.sh"),
-        },
-        BundledFile {
-            relative_path: "plugin/hooks/forge/session_start.sh",
-            content: include_str!("../../../orchestration/plugin/hooks/forge/session_start.sh"),
-        },
-        BundledFile {
-            relative_path: "plugin/hooks/forge/stop_require_artifact.sh",
-            content: include_str!(
-                "../../../orchestration/plugin/hooks/forge/stop_require_artifact.sh"
-            ),
-        },
-        BundledFile {
-            relative_path: "plugin/hooks/forge/subagent_start.sh",
-            content: include_str!("../../../orchestration/plugin/hooks/forge/subagent_start.sh"),
-        },
-        BundledFile {
-            relative_path: "plugin/hooks/forge/subagent_stop.sh",
-            content: include_str!("../../../orchestration/plugin/hooks/forge/subagent_stop.sh"),
-        },
-        BundledFile {
-            relative_path: "plugin/hooks/lore/session-start.sh",
-            content: include_str!("../../../orchestration/plugin/hooks/lore/session-start.sh"),
-        },
-        BundledFile {
-            relative_path: "plugin/hooks/nexus/init-session.sh",
-            content: include_str!("../../../orchestration/plugin/hooks/nexus/init-session.sh"),
-        },
-        BundledFile {
-            relative_path: "plugin/hooks/nexus/log-decision.sh",
-            content: include_str!("../../../orchestration/plugin/hooks/nexus/log-decision.sh"),
-        },
-        BundledFile {
-            relative_path: "plugin/hooks/sentinel/post_write_validate.sh",
-            content: include_str!(
-                "../../../orchestration/plugin/hooks/sentinel/post_write_validate.sh"
-            ),
-        },
-        BundledFile {
-            relative_path: "plugin/hooks/sentinel/pre_bash_readonly_guard.sh",
-            content: include_str!(
-                "../../../orchestration/plugin/hooks/sentinel/pre_bash_readonly_guard.sh"
-            ),
-        },
-        BundledFile {
-            relative_path: "plugin/hooks/sentinel/session_start.sh",
-            content: include_str!("../../../orchestration/plugin/hooks/sentinel/session_start.sh"),
-        },
-        BundledFile {
-            relative_path: "plugin/hooks/sentinel/stop_require_eval.sh",
-            content: include_str!(
-                "../../../orchestration/plugin/hooks/sentinel/stop_require_eval.sh"
-            ),
-        },
-        BundledFile {
-            relative_path: "plugin/hooks/sentinel/subagent_start.sh",
-            content: include_str!("../../../orchestration/plugin/hooks/sentinel/subagent_start.sh"),
-        },
-        BundledFile {
-            relative_path: "plugin/hooks/sentinel/subagent_stop.sh",
-            content: include_str!("../../../orchestration/plugin/hooks/sentinel/subagent_stop.sh"),
-        },
-        BundledFile {
-            relative_path: "plugin/hooks/vessel/log-merge-status.sh",
-            content: include_str!("../../../orchestration/plugin/hooks/vessel/log-merge-status.sh"),
-        },
-        BundledFile {
-            relative_path: "plugin/hooks/vessel/session-start.sh",
-            content: include_str!("../../../orchestration/plugin/hooks/vessel/session-start.sh"),
-        },
         // Agent configuration (schema v2)
         BundledFile {
             relative_path: "agent/registry.json",
@@ -146,10 +59,10 @@ pub fn files() -> Vec<BundledFile> {
             relative_path: "agent/standards/SECURITY.md",
             content: include_str!("../../../orchestration/agent/standards/SECURITY.md"),
         },
-        // Plugin MCP template
+        // Coder MCP configuration
         BundledFile {
-            relative_path: "plugin/mcp/mcp.json.template",
-            content: include_str!("../../../orchestration/plugin/mcp/mcp.json.template"),
+            relative_path: "plugin/mcp/.mcp.json",
+            content: include_str!("../../../orchestration/plugin/mcp/.mcp.json"),
         },
         // Slash commands used by hosted worker Chats. These must be embedded
         // because packaged deployments do not have the source checkout.
@@ -271,9 +184,8 @@ pub struct TreeFile {
 ///
 /// The same tree is written to the shared volume by the controller and served
 /// as an archive by the Manager, so both paths hand a workspace identical
-/// content: `plugin/hooks/<role>/` is where hooks are installed from, and every
-/// asset is mirrored under `orchestration/` with one generated `.skills`
-/// manifest per registry role.
+/// content: each asset is mirrored under `orchestration/` with one generated
+/// `.skills` manifest per registry role.
 pub fn tree() -> Vec<TreeFile> {
     let mut tree = Vec::new();
     for file in files() {
@@ -281,12 +193,6 @@ pub fn tree() -> Vec<TreeFile> {
             relative_path: format!("orchestration/{}", file.relative_path),
             content: file.content.to_string(),
         });
-        if file.relative_path.starts_with("plugin/hooks/") {
-            tree.push(TreeFile {
-                relative_path: file.relative_path.to_string(),
-                content: file.content.to_string(),
-            });
-        }
     }
     for (role, skills) in registry_roles() {
         tree.push(TreeFile {
@@ -344,12 +250,7 @@ pub fn archive() -> std::io::Result<Vec<u8>> {
         let mut header = tar::Header::new_gnu();
         header.set_path(&file.relative_path)?;
         header.set_size(file.content.len() as u64);
-        // Hooks are executed directly; everything else is read as data.
-        header.set_mode(if file.relative_path.ends_with(".sh") {
-            0o755
-        } else {
-            0o644
-        });
+        header.set_mode(0o644);
         header.set_mtime(0);
         header.set_uid(0);
         header.set_gid(0);
@@ -383,7 +284,7 @@ mod tests {
     fn tree_carries_the_paths_the_templates_install() {
         let paths = paths();
         for required in [
-            "plugin/hooks/forge/session_start.sh",
+            "orchestration/plugin/mcp/.mcp.json",
             "orchestration/agent/agents/forge.agent.md",
             "orchestration/agent/roles/sentinel.skills",
             "orchestration/plugin/commands/plan.md",
@@ -438,7 +339,9 @@ mod tests {
                     .into_owned(),
             );
         }
-        assert!(entries.iter().any(|path| path.starts_with("plugin/hooks/")));
+        assert!(entries
+            .iter()
+            .any(|path| path == "orchestration/plugin/mcp/.mcp.json"));
         assert!(entries
             .iter()
             .any(|path| path == "orchestration/agent/roles/forge.skills"));

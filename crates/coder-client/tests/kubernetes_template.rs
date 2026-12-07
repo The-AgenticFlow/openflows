@@ -453,12 +453,11 @@ fn workers_start_the_heartbeat_and_keep_their_role_settings() {
     }
 
     // Forge commits and opens PRs, so its startup requires credentials, the
-    // author identity, hooks and the assignment checkout.
+    // author identity and the assignment checkout.
     for setting in [
         "OF_GITHUB_ACCESS=required",
         "OF_GITHUB_API_TOKEN=true",
         "OF_GIT_IDENTITY=required",
-        "OF_ROLE_HOOKS=true",
         "OF_CHECKOUT=assignment",
     ] {
         assert!(FORGE.contains(setting), "forge needs {setting}");

@@ -317,8 +317,6 @@ async fn run_controller(reset_store: bool) -> Result<()> {
     resolver.validate()?;
     if let Some(artifacts_dir) = std::env::var_os("ARTIFACTS_DIR") {
         let artifacts_dir = std::path::Path::new(&artifacts_dir);
-        openflows::orchestration::publish_worker_hooks(artifacts_dir)
-            .context("Failed to publish hooks to the shared worker artifacts volume")?;
         openflows::orchestration::publish_worker_instructions(artifacts_dir)
             .context("Failed to publish instructions to the shared worker artifacts volume")?;
     }

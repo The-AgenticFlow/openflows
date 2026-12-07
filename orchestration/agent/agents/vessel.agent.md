@@ -1,7 +1,6 @@
 ---
 id: vessel
 role: devops
-cli: claude
 active: true
 github: vessel-bot
 slack: "@vessel"

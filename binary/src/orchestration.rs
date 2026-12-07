@@ -6,18 +6,8 @@ use workspace_assets::files as bundled_files;
 
 pub use workspace_assets::BundledFile;
 
-/// Publish the bundle's hooks into the shared artifacts volume before workers
-/// start. No checkout of the OpenFlows repository is required at runtime.
-///
-/// The layout comes from [`workspace_assets::tree`], the same source the
-/// Manager serves as an archive, so the volume and the endpoint can never hand
-/// a workspace different content.
-pub fn publish_worker_hooks(artifacts_dir: &std::path::Path) -> Result<()> {
-    publish_paths(artifacts_dir, "plugin/hooks/")
-}
-
 /// Publish the complete instruction bundle (personas, skills, commands,
-/// standards, hooks and the per-role skill manifests) for hosted workers.
+/// standards, MCP config and the per-role skill manifests) for hosted workers.
 /// Worker templates materialize the role persona, commands, standards and
 /// skills into the customer checkout before emitting their readiness heartbeat.
 pub fn publish_worker_instructions(artifacts_dir: &std::path::Path) -> Result<()> {
@@ -319,26 +309,7 @@ impl OrchestrationResolver {
 }
 
 #[cfg(test)]
-mod worker_hook_tests {
-    #[test]
-    fn publishes_and_refreshes_hooks_without_a_source_checkout() {
-        let dir = tempfile::tempdir().unwrap();
-        let plan = dir.path().join("PLAN.md");
-        std::fs::write(&plan, "tenant plan").unwrap();
-        super::publish_worker_hooks(dir.path()).unwrap();
-        let hook = dir.path().join("plugin/hooks/forge/session_start.sh");
-        let expected = include_str!("../../orchestration/plugin/hooks/forge/session_start.sh");
-        assert_eq!(std::fs::read_to_string(&hook).unwrap(), expected);
-        assert!(dir
-            .path()
-            .join("plugin/hooks/sentinel/stop_require_eval.sh")
-            .is_file());
-        std::fs::write(&hook, "outdated hook").unwrap();
-        super::publish_worker_hooks(dir.path()).unwrap();
-        assert_eq!(std::fs::read_to_string(&hook).unwrap(), expected);
-        assert_eq!(std::fs::read_to_string(plan).unwrap(), "tenant plan");
-    }
-
+mod worker_mcp_tests {
     #[test]
     fn publishes_complete_worker_instructions_without_a_source_checkout() {
         let dir = tempfile::tempdir().unwrap();
@@ -354,6 +325,10 @@ mod worker_hook_tests {
         assert!(dir
             .path()
             .join("orchestration/plugin/commands/plan.md")
+            .is_file());
+        assert!(dir
+            .path()
+            .join("orchestration/plugin/mcp/.mcp.json")
             .is_file());
         assert_eq!(
             std::fs::read_to_string(dir.path().join("orchestration/agent/roles/sentinel.skills"))

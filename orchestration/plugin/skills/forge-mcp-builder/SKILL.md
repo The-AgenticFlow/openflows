@@ -30,7 +30,7 @@ Use this skill when you need to build or extend MCP servers to provide new capab
 ### Phase 4: Integration
 
 - Create evaluations and documentation.
-- Add components to the `.claude-plugin/plugin.json` or `.mcp.json`.
+- Add configured servers to the workspace root `.mcp.json` used by Coder Agents.
 
 ## Documentation Reference
 

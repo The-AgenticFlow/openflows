@@ -12,7 +12,7 @@ All agents must propose "dangerous" bash commands to NEXUS before execution. Dan
 - NEVER commit API keys or plain text secrets to the repository.
 - Use environment variables (`.env`).
 - Agents must NOT read `.env` unless explicitly required by their role (e.g., LiteLLM config).
-- Known credential directories (e.g., `.claude/`) are automatically excluded from git via `.gitignore` — they must never be pushed to a remote.
+- Keep any credential-bearing workspace configuration out of commits. In particular, a workspace `.mcp.json` must not embed tokens.
 - Secrets are automatically detected and redacted from **any** tracked file before any push attempt (see Section 5). This protection is not limited to any specific directory — if a secret appears in a source file, config file, or any other tracked path, the same safeguards apply.
 
 ## 3. Input Sanitization
@@ -20,10 +20,10 @@ All agents must propose "dangerous" bash commands to NEXUS before execution. Dan
 - Prevent shell injection by using array-based process spawning instead of string interpolation where possible.
 
 ## 4. Generic Secret Protection (All Files)
-The `.claude/` directory is one known source of secrets (it contains provisioned `mcp.json` with `GITHUB_PERSONAL_ACCESS_TOKEN`), but the protection is fully generic — any file anywhere in the worktree that contains a secret is caught by the same safeguards:
+Any file in the worktree may contain a secret. Protection must cover every path:
 
-1. **Worktree .gitignore** — Known credential directories (`.claude/`, `.env.local`) are added to each worktree's `.gitignore` during provisioning. Additionally, any directory containing a redacted file is dynamically added to `.gitignore`.
-2. **Whole-worktree secret scanning** — `scan_and_scrub_secrets()` recursively scans **all** text files in the worktree for known secret patterns, not just `.claude/`. Any file containing secrets is redacted and its parent directory is added to `.gitignore`.
+1. **Worktree excludes** — Generated `.mcp.json` is excluded locally. Any directory containing a redacted file is also added to `.gitignore`.
+2. **Whole-worktree secret scanning** — `scan_and_scrub_secrets()` recursively scans **all** text files in the worktree for known secret patterns. Any file containing secrets is redacted and its parent directory is added to `.gitignore`.
 3. **Safe git add** — `git_add_safe()` runs `untrack_secret_containing_files()` which checks **all** tracked files (`git ls-files`) for secrets and untracks any that contain them, then runs `git add -A`. This catches secrets in any directory.
 4. **Generic history rewrite** — Push rejection (GH013) triggers `rewrite_secret_commits()` which identifies all tracked files containing secrets (via `list_secret_containing_tracked_files()`) and removes them from git history via `git filter-branch`. This is not limited to any specific path.
 5. **`contains_secrets()` check** — A lightweight check (same patterns, no modification) used to detect whether a file needs untracking or history rewriting.
@@ -63,10 +63,7 @@ The `scan_and_scrub_secrets()` function scans files with the following extension
 **Skipped directories:** `.git`, `node_modules`, `target`, `__pycache__`, `.next`, `dist`, `build`
 
 ## 8. Known Secret Sources
-The `.claude/mcp.json` is one known source (it embeds `GITHUB_PERSONAL_ACCESS_TOKEN` for the GitHub MCP server). But the protection is generic — if secrets appear in any other file (e.g., a `.env` accidentally committed, a source file with a hardcoded API key, a Terraform `.tfvars` with credentials), the same scanning, redaction, untracking, and history rewrite applies.
-
-The `McpConfigGenerator` writes the GitHub token directly into `mcp.json` because the GitHub MCP server requires it in the `env` block at startup. This is safe because:
-- The `.claude/` directory is gitignored in every worktree (specific known case)
-- All text files across the worktree are scanned for secret patterns before any commit
-- The shared directory (where SENTINEL's config lives) is also gitignored (`*\n!.gitignore\n`)
-- If any file is somehow force-added to git despite .gitignore, the push-time safeguards (Sections 4-6) will catch and remediate the issue before it reaches the remote
+A project `.mcp.json`, `.env`, source file, or Terraform variable file can
+contain a secret. Never assume a particular directory is safe: scan all text
+files before committing and apply the push-time safeguards in Sections 4–6.
+The runtime's default `.mcp.json` contains no server credentials.
