@@ -3,6 +3,28 @@
 All notable changes to this project will be documented in this file.
 <!-- markdownlint-disable line-length no-bare-urls ul-style emphasis-style -->
 
+## [1.9.4] - 2026-12-07
+
+### Features
+
+- Runtime: Pin OpenFlows programs alongside workspace role images (17992ee) (@Christiantyemele)
+
+### Bug fixes
+
+- Deps: Update serde_json for security advisories (08efce5) (@Christiantyemele)
+- Manager: Simplify runtime contract validation arms (9d95736) (@Christiantyemele)
+
+### Chores
+
+- Runtime: Version the workspace program volume layout (844889b) (@Christiantyemele)
+
+
+### Contributors
+
+- @Christiantyemele
+
+**Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-1.9.3...openflows-1.9.4
+
 ## [1.9.3] - 2026-12-05
 
 ### Bug fixes
@@ -15,11 +37,6 @@ All notable changes to this project will be documented in this file.
 ### Chores
 
 - Runtime: Reserve 250m and 1Gi for forge and sentinel workspaces (9d1398e) (@onelrian)
-
-
-### Contributors
-
-- @onelrian
 
 **Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-1.9.2...openflows-1.9.3
 
