@@ -42,6 +42,10 @@ impl Provisioner {
         }
 
         let mut generated_paths = Vec::new();
+        let runtime_owned = transport
+            .path_exists(".agents/.openflows-runtime-assets")
+            .await
+            .context("Failed to check runtime asset ownership")?;
 
         // Required skills must be available before an agent can start.
         transport
@@ -55,7 +59,7 @@ impl Provisioner {
                 .join(skill_name)
                 .join("SKILL.md");
             let target = format!(".agents/skills/{skill_name}/SKILL.md");
-            if !transport.path_exists(&target).await {
+            if !runtime_owned || !transport.path_exists(&target).await? {
                 transport
                     .copy_file(&source, &target)
                     .await
@@ -72,7 +76,7 @@ impl Provisioner {
                 if path.extension().and_then(|s| s.to_str()) == Some("md") {
                     let name = path.file_name().unwrap().to_string_lossy();
                     let target = format!(".agents/commands/{name}");
-                    if !transport.path_exists(&target).await {
+                    if !runtime_owned || !transport.path_exists(&target).await? {
                         transport
                             .copy_file(&path, &target)
                             .await
@@ -127,7 +131,7 @@ impl Provisioner {
             persona_path.display()
         );
         {
-            if !transport.path_exists(&format!("{}.agent.md", role)).await {
+            if !runtime_owned || !transport.path_exists(&format!("{}.agent.md", role)).await? {
                 transport
                     .copy_file(&persona_path, &format!("{}.agent.md", role))
                     .await
@@ -142,7 +146,7 @@ impl Provisioner {
             // conversation in this workspace, so the persona is delivered
             // server-side and persists across chats instead of being bundled into a
             // fragile first request.
-            if !transport.path_exists("AGENTS.md").await {
+            if !runtime_owned || !transport.path_exists("AGENTS.md").await? {
                 transport
                     .copy_file(&persona_path, "AGENTS.md")
                     .await
@@ -243,8 +247,8 @@ mod tests {
         async fn create_dir_all(&self, _path: &str) -> anyhow::Result<()> {
             Ok(())
         }
-        async fn path_exists(&self, path: &str) -> bool {
-            self.files.lock().unwrap().contains_key(path)
+        async fn path_exists(&self, path: &str) -> anyhow::Result<bool> {
+            Ok(self.files.lock().unwrap().contains_key(path))
         }
         async fn remove_dir_all(&self, _path: &str) -> anyhow::Result<()> {
             Ok(())
@@ -372,6 +376,10 @@ mod tests {
             .write_file(".agents/skills/forge-planning/SKILL.md", "Runtime skill")
             .await
             .unwrap();
+        transport
+            .write_file(".agents/.openflows-runtime-assets", "")
+            .await
+            .unwrap();
         let mut reg = registry();
         reg.team[0].skills.push("forge-planning".into());
 
@@ -396,6 +404,26 @@ mod tests {
                 .written(".agents/skills/forge-planning/SKILL.md")
                 .as_deref(),
             Some("Runtime skill")
+        );
+
+        transport
+            .files
+            .lock()
+            .unwrap()
+            .remove(".agents/.openflows-runtime-assets");
+        Provisioner::new(orch.path())
+            .provision_role(&transport, "forge", &reg)
+            .await
+            .unwrap();
+        assert_eq!(
+            transport.written(".agents/commands/plan.md").as_deref(),
+            Some("Old command")
+        );
+        assert_eq!(
+            transport
+                .written(".agents/skills/forge-planning/SKILL.md")
+                .as_deref(),
+            Some("Old skill")
         );
     }
 

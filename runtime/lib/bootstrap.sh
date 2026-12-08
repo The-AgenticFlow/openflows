@@ -469,7 +469,12 @@ of_install_role_instructions() {
     persona="$root/agent/agents/$role.agent.md"
     manifest="$root/agent/roles/$role.skills"
     [ -f "$persona" ] || of_fatal "hosted instruction bundle is missing $persona"
-    cp "$persona" "$OF_WORKSPACE/AGENTS.md"
+    if git -C "$OF_WORKSPACE" ls-files --error-unmatch -- AGENTS.md >/dev/null 2>&1; then
+        mkdir -p "$OF_HOME/.coder"
+        cp "$persona" "$OF_HOME/.coder/AGENTS.md"
+    else
+        cp "$persona" "$OF_WORKSPACE/AGENTS.md"
+    fi
     cp "$persona" "$OF_WORKSPACE/$role.agent.md"
     mkdir -p "$OF_WORKSPACE/.agents/skills" "$OF_WORKSPACE/.agents/commands"
     if [ -f "$manifest" ]; then
@@ -502,6 +507,7 @@ of_install_role_instructions() {
     for pattern in /AGENTS.md "/$role.agent.md" '/.agents/skills/' '/.agents/commands/' /CODING.md /SECURITY.md /REVIEW.md; do
         grep -qxF -- "$pattern" "$exclude" || printf '\n%s\n' "$pattern" >> "$exclude"
     done
+    touch "$OF_WORKSPACE/.agents/.openflows-runtime-assets"
     of_log "Installed hosted instructions for $role"
 }
 
