@@ -1,7 +1,6 @@
 ---
 id: nexus
 role: orchestrator
-cli: claude
 active: true
 github:
   username: nexus-bot

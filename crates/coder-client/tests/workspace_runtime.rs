@@ -260,7 +260,7 @@ fn recorded_bootstrap(dir: &Path, settings: &str) -> (Vec<String>, String) {
         r#"STEPS="$1/steps"
 for step in of_prepare of_install_programs of_load_runtime_credentials of_register_runtime \
     of_resolve_github_tokens of_store_git_credentials of_store_api_token of_configure_git_identity \
-    of_install_artifact_bundle of_install_role_hooks of_acquire_repository of_checkout_assignment_branch \
+    of_install_artifact_bundle of_install_coder_mcp of_acquire_repository of_checkout_assignment_branch \
     of_start_credential_refresh of_require_repository of_install_role_instructions of_signal_manager_ready \
     of_sync_controller_repository of_refresh_golden_seed of_release_privileges; do
     eval "$step() {{ echo \"$step\${{*:+ \$*}}\" >> \"\$STEPS\"; }}"
@@ -282,7 +282,7 @@ fn worker_bootstrap_reports_readiness_only_after_checkout_and_instructions() {
     let (steps, out) = recorded_bootstrap(
         dir.path(),
         "OF_HOSTED=true OF_ROLE=forge OF_REPO_URL=https://example/repo.git OF_GITHUB_ACCESS=required \
-OF_GITHUB_API_TOKEN=true OF_GIT_IDENTITY=required OF_ROLE_HOOKS=true OF_CHECKOUT=assignment \
+OF_GITHUB_API_TOKEN=true OF_GIT_IDENTITY=required OF_CHECKOUT=assignment \
 OF_TARGET_BRANCH=pr OF_WORKER=forge-1 OF_TICKET=T-1 of_bootstrap_worker",
     );
     assert_eq!(
@@ -297,12 +297,12 @@ OF_TARGET_BRANCH=pr OF_WORKER=forge-1 OF_TICKET=T-1 of_bootstrap_worker",
             "of_store_api_token",
             "of_configure_git_identity required",
             "of_install_artifact_bundle",
-            "of_install_role_hooks forge",
             "of_acquire_repository https://example/repo.git",
             "of_checkout_assignment_branch pr forge-1 T-1",
             "of_start_credential_refresh --api-token",
             "of_require_repository",
             "of_install_role_instructions forge",
+            "of_install_coder_mcp",
             "of_release_privileges",
             "of_signal_manager_ready",
         ]
@@ -329,6 +329,7 @@ OF_TARGET_BRANCH=pr OF_WORKER=forge-1 OF_TICKET=T-1 of_bootstrap_worker",
             "of_start_credential_refresh",
             "of_require_repository",
             "of_install_role_instructions sentinel",
+            "of_install_coder_mcp",
             "of_release_privileges",
             "of_signal_manager_ready",
         ]
@@ -371,6 +372,7 @@ fn controller_bootstrap_keeps_its_session_and_seeds_workers_only_locally() {
             "of_resolve_github_tokens",
             "of_store_git_credentials required",
             "of_sync_controller_repository https://example/repo.git",
+            "of_install_coder_mcp",
             "of_release_privileges",
         ]
     );
@@ -536,11 +538,10 @@ fn role_instructions_install_once_and_stay_out_of_commits_across_restarts() {
         "agent/standards",
         "plugin/skills/vessel-ci-gate",
         "plugin/commands",
+        "plugin/mcp",
     ] {
         std::fs::create_dir_all(root.join(path)).unwrap();
     }
-    let hooks = dir.path().join("assets/plugin/hooks/vessel");
-    std::fs::create_dir_all(&hooks).unwrap();
     std::fs::write(root.join("agent/agents/vessel.agent.md"), "# VESSEL\n").unwrap();
     std::fs::write(root.join("agent/roles/vessel.skills"), "vessel-ci-gate\n\n").unwrap();
     std::fs::write(root.join("agent/standards/CODING.md"), "coding\n").unwrap();
@@ -550,14 +551,17 @@ fn role_instructions_install_once_and_stay_out_of_commits_across_restarts() {
     )
     .unwrap();
     std::fs::write(root.join("plugin/commands/merge.md"), "merge\n").unwrap();
-    std::fs::write(hooks.join("session_start.sh"), "#!/bin/sh\n").unwrap();
+    std::fs::write(root.join("plugin/mcp/.mcp.json"), "{\"mcpServers\":{}}\n").unwrap();
     let workspace = dir.path().join("ws");
     std::fs::create_dir_all(&workspace).unwrap();
     git(dir.path(), &workspace, &["init", "-q"]);
+    let stale_skill = workspace.join(".agents/skills/shared-claude-api/SKILL.md");
+    std::fs::create_dir_all(stale_skill.parent().unwrap()).unwrap();
+    std::fs::write(&stale_skill, "obsolete\n").unwrap();
 
     let script = format!(
         "{PATHS}ASSETS_DIR=\"$1/assets\"\n\
-of_require_repository\nof_install_role_hooks vessel\nof_install_role_instructions vessel"
+of_require_repository\nof_install_role_instructions vessel\nof_install_coder_mcp"
     );
     // The second run is a workspace restart over the same volume.
     for _ in 0..2 {
@@ -573,17 +577,19 @@ of_require_repository\nof_install_role_hooks vessel\nof_install_role_instruction
         .join(".agents/skills/vessel-ci-gate/SKILL.md")
         .is_file());
     assert!(workspace.join(".agents/commands/merge.md").is_file());
+    assert!(!stale_skill.exists());
     assert!(workspace.join("CODING.md").is_file());
-    assert!(dir
-        .path()
-        .join(".openflows/hooks/session_start.sh")
-        .is_file());
+    assert_eq!(
+        std::fs::read_to_string(workspace.join(".mcp.json")).unwrap(),
+        "{\"mcpServers\":{}}\n"
+    );
     let exclude = std::fs::read_to_string(workspace.join(".git/info/exclude")).unwrap();
     for pattern in [
         "/AGENTS.md",
         "/vessel.agent.md",
         "/.agents/skills/",
         "/.agents/commands/",
+        "/.mcp.json",
         "/CODING.md",
         "/SECURITY.md",
         "/REVIEW.md",
@@ -598,7 +604,7 @@ of_require_repository\nof_install_role_hooks vessel\nof_install_role_instruction
     assert_eq!(
         sudo_calls(dir.path()),
         "",
-        "instructions and hooks must install without sudo"
+        "instructions and MCP config must install without sudo"
     );
 }
 
