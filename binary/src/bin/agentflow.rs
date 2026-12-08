@@ -287,7 +287,7 @@ async fn run_controller(reset_store: bool) -> Result<()> {
 
     tracing::info!(
         coder_url,
-        redis_url,
+        redis_url = %config::redact_url_credentials(&redis_url),
         tenant,
         github_repo,
         "OpenFlows Controller starting (Coder-only mode)"
@@ -312,7 +312,7 @@ async fn run_controller(reset_store: bool) -> Result<()> {
     // ── Resolve orchestration directory ─────────────────────────────────
     // Do this before the hook server so Slice A can hand the consumer the
     // persona/skills/command paths resolved here.
-    let resolver = openflows::orchestration::OrchestrationResolver::new()?;
+    let mut resolver = openflows::orchestration::OrchestrationResolver::new()?;
     let orch_dir = resolver.ensure_orchestration_dir()?;
     resolver.validate()?;
     if let Some(artifacts_dir) = std::env::var_os("ARTIFACTS_DIR") {
@@ -749,7 +749,7 @@ async fn run_tenant(action: TenantCommands) -> Result<()> {
             let tenant_name = add_tenant_name(&repo, name);
 
             // Derive the tenant fleet registry with pairs applied to forge/sentinel.
-            let resolver = openflows::orchestration::OrchestrationResolver::new()
+            let mut resolver = openflows::orchestration::OrchestrationResolver::new()
                 .context("Failed to resolve orchestration registry")?;
             resolver.ensure_orchestration_dir()?;
             let registry_path = resolver.registry_path();
