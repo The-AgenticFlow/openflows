@@ -207,7 +207,7 @@ pub async fn build_bootstrap_context(
             ));
         }
     }
-    index.push_str("Full workflow commands: `/home/coder/workspace/.agents/commands/<name>.md`. These documents describe shell commands; execute the documented `openflows-harness` commands.\n");
+    index.push_str("Full workflow commands: `/home/coder/workspace/.agents/commands/<name>.md`. When a task names a command, load its workspace skill with `read_skill(\"workspace/<alias>\")` (replace underscores with hyphens in the alias), then read and follow the command Markdown file. If the skill is unavailable, read that file directly. Load and apply any skills the command references before continuing; reading a linked file alone does not complete the workflow. Execute the documented `openflows-harness` commands.\n");
     parts.push(index);
 
     if !persona.is_empty() {

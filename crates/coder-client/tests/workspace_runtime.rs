@@ -381,6 +381,12 @@ fn controller_bootstrap_keeps_its_session_and_seeds_workers_only_locally() {
         "session=accessrefreshboot",
         "the controller calls the Manager itself"
     );
+    std::fs::create_dir_all(dir.path().join("workspace/.git")).unwrap();
+    let (steps, _) = recorded_bootstrap(
+        dir.path(),
+        "OF_HOSTED=true OF_WORKSPACE=\"$1/workspace\" OF_REPO_URL=https://example/repo.git of_bootstrap_controller",
+    );
+    assert!(steps.contains(&"of_install_role_instructions nexus".to_owned()));
     let (steps, _) = recorded_bootstrap(
         dir.path(),
         "OF_HOSTED=false OF_REPO_URL=https://example/repo.git of_bootstrap_controller",

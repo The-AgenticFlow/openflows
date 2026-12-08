@@ -343,6 +343,11 @@ pub async fn collect_rework(
 /// context (inline comments / conflicts) itself, then re-arm the PR.
 pub fn build_directive(state: PrMonitorState, pr_number: u64, reason: Option<&str>) -> String {
     let mut out = String::from("/address_review\n");
+    out.push_str(
+        "Load the `address-review` workspace skill with `read_skill(\"workspace/address-review\")`, then read and follow \
+         `/home/coder/workspace/.agents/commands/address_review.md`. If the skill is unavailable, read the \
+         command file directly. Load and apply any skills it references.\n",
+    );
     out.push_str(&format!("state: {}\n", state.as_str()));
     out.push_str(&format!("pr: {}\n", pr_number));
     if let Some(reason) = reason.filter(|r| !r.trim().is_empty()) {
@@ -499,6 +504,9 @@ mod tests {
             Some("missing pagination per spec"),
         );
         assert!(d.contains("/address_review"));
+        assert!(d.contains("`address-review` workspace skill"));
+        assert!(d.contains("read_skill(\"workspace/address-review\")"));
+        assert!(d.contains(".agents/commands/address_review.md"));
         assert!(d.contains("state: changes_requested"));
         assert!(d.contains("pr: 42"));
         assert!(d.contains("reason: missing pagination per spec"));

@@ -807,6 +807,9 @@ async fn bootstrap_with_commands_content_survives_limit() {
         "plan command content should be embedded"
     );
     assert!(out.contains("T-11"));
+    assert!(out.contains("read_skill(\"workspace/<alias>\")"));
+    assert!(out.contains("read and follow the command Markdown file"));
+    assert!(out.contains("Load and apply any skills the command references"));
     assert!(out.is_char_boundary(out.len()));
 }
 

@@ -614,6 +614,11 @@ of_bootstrap_controller() {
     of_resolve_github_tokens
     of_store_git_credentials required
     of_sync_controller_repository "${OF_REPO_URL:-}"
+    if [ -d "$OF_WORKSPACE/.git" ]; then
+        of_install_role_instructions nexus
+    else
+        of_log "WARNING: controller commands unavailable until a repository is checked out"
+    fi
     of_install_coder_mcp
     # Local mode only: a hosted worker clones with its own brokered credential,
     # so there is no shared volume to seed.

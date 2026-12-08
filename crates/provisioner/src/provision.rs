@@ -54,11 +54,14 @@ impl Provisioner {
                 .join("orchestration/plugin/skills")
                 .join(skill_name)
                 .join("SKILL.md");
-            transport
-                .copy_file(&source, &format!(".agents/skills/{skill_name}/SKILL.md"))
-                .await
-                .with_context(|| format!("Failed to provision required skill {skill_name}"))?;
-            generated_paths.push(format!(".agents/skills/{skill_name}/SKILL.md"));
+            let target = format!(".agents/skills/{skill_name}/SKILL.md");
+            if !transport.path_exists(&target).await {
+                transport
+                    .copy_file(&source, &target)
+                    .await
+                    .with_context(|| format!("Failed to provision required skill {skill_name}"))?;
+            }
+            generated_paths.push(target);
         }
 
         // Keep complete command documents accessible beyond startup excerpts.
@@ -68,11 +71,14 @@ impl Provisioner {
                 let path = entry?.path();
                 if path.extension().and_then(|s| s.to_str()) == Some("md") {
                     let name = path.file_name().unwrap().to_string_lossy();
-                    transport
-                        .copy_file(&path, &format!(".agents/commands/{name}"))
-                        .await
-                        .context("Failed to provision command instructions")?;
-                    generated_paths.push(format!(".agents/commands/{name}"));
+                    let target = format!(".agents/commands/{name}");
+                    if !transport.path_exists(&target).await {
+                        transport
+                            .copy_file(&path, &target)
+                            .await
+                            .context("Failed to provision command instructions")?;
+                    }
+                    generated_paths.push(target);
                 }
             }
         }
@@ -121,10 +127,12 @@ impl Provisioner {
             persona_path.display()
         );
         {
-            transport
-                .copy_file(&persona_path, &format!("{}.agent.md", role))
-                .await
-                .map_err(|e| anyhow::anyhow!("Failed to provision persona: {}", e))?;
+            if !transport.path_exists(&format!("{}.agent.md", role)).await {
+                transport
+                    .copy_file(&persona_path, &format!("{}.agent.md", role))
+                    .await
+                    .map_err(|e| anyhow::anyhow!("Failed to provision persona: {}", e))?;
+            }
             generated_paths.push(format!("{role}.agent.md"));
             info!(role, "Provisioned persona");
 
@@ -134,10 +142,12 @@ impl Provisioner {
             // conversation in this workspace, so the persona is delivered
             // server-side and persists across chats instead of being bundled into a
             // fragile first request.
-            transport
-                .copy_file(&persona_path, "AGENTS.md")
-                .await
-                .map_err(|e| anyhow::anyhow!("Failed to provision AGENTS.md persona: {}", e))?;
+            if !transport.path_exists("AGENTS.md").await {
+                transport
+                    .copy_file(&persona_path, "AGENTS.md")
+                    .await
+                    .map_err(|e| anyhow::anyhow!("Failed to provision AGENTS.md persona: {}", e))?;
+            }
             generated_paths.push("AGENTS.md".to_owned());
             info!(role, "Provisioned AGENTS.md persona");
         }
@@ -331,6 +341,61 @@ mod tests {
         assert_eq!(
             transport.written(".agents/commands/plan.md").as_deref(),
             Some("Read the full planning skill")
+        );
+    }
+
+    #[tokio::test]
+    async fn preserves_runtime_installed_role_assets() {
+        let orch = persona_dir();
+        let commands = orch.path().join("orchestration/plugin/commands");
+        let skills = orch
+            .path()
+            .join("orchestration/plugin/skills/forge-planning");
+        std::fs::create_dir_all(&commands).unwrap();
+        std::fs::create_dir_all(&skills).unwrap();
+        std::fs::write(commands.join("plan.md"), "Old command").unwrap();
+        std::fs::write(skills.join("SKILL.md"), "Old skill").unwrap();
+        let transport = MemTransport::default();
+        transport
+            .write_file("AGENTS.md", "Runtime persona")
+            .await
+            .unwrap();
+        transport
+            .write_file("forge.agent.md", "Runtime persona")
+            .await
+            .unwrap();
+        transport
+            .write_file(".agents/commands/plan.md", "Runtime command")
+            .await
+            .unwrap();
+        transport
+            .write_file(".agents/skills/forge-planning/SKILL.md", "Runtime skill")
+            .await
+            .unwrap();
+        let mut reg = registry();
+        reg.team[0].skills.push("forge-planning".into());
+
+        Provisioner::new(orch.path())
+            .provision_role(&transport, "forge", &reg)
+            .await
+            .unwrap();
+        assert_eq!(
+            transport.written("AGENTS.md").as_deref(),
+            Some("Runtime persona")
+        );
+        assert_eq!(
+            transport.written("forge.agent.md").as_deref(),
+            Some("Runtime persona")
+        );
+        assert_eq!(
+            transport.written(".agents/commands/plan.md").as_deref(),
+            Some("Runtime command")
+        );
+        assert_eq!(
+            transport
+                .written(".agents/skills/forge-planning/SKILL.md")
+                .as_deref(),
+            Some("Runtime skill")
         );
     }
 
