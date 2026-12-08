@@ -614,9 +614,11 @@ of_bootstrap_controller() {
     of_resolve_github_tokens
     of_store_git_credentials required
     of_sync_controller_repository "${OF_REPO_URL:-}"
-    if [ -d "$OF_WORKSPACE/.git" ]; then
+    # Legacy local images have no role image bundle; their Provisioner supplies
+    # the embedded assets after startup.
+    if [ -d "$OF_WORKSPACE/.git" ] && [ -n "${ASSETS_DIR:-}" ]; then
         of_install_role_instructions nexus
-    else
+    elif [ ! -d "$OF_WORKSPACE/.git" ]; then
         of_log "WARNING: controller commands unavailable until a repository is checked out"
     fi
     of_install_coder_mcp
