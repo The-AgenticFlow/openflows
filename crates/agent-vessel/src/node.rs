@@ -3868,7 +3868,7 @@ fn build_ci_fix_directive(
     reason: &str,
     failure_detail: Option<&github::CiFailureDetail>,
 ) -> String {
-    let mut out = String::from(include_str!("ci_fix_directive_header.txt"));
+    let mut out = String::from("/ci_fix\n");
     out.push_str("state: ci_failed\n");
     out.push_str(&format!("pr: {}\n", pr_number));
     out.push_str(&format!("ticket: {}\n", ticket_id));
@@ -5264,7 +5264,7 @@ mod tests {
             "CI status: Failure",
             Some(&detail),
         );
-        assert!(d.contains("/ci_fix") && d.contains("read_skill(\"workspace/ci-fix\")"));
+        assert!(d.contains("/ci_fix"));
         assert!(d.contains("state: ci_failed"));
         assert!(d.contains("pr: 42"));
         assert!(d.contains("ticket: T-034"));

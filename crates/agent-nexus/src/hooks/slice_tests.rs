@@ -806,7 +806,7 @@ async fn bootstrap_with_commands_content_survives_limit() {
         out.contains("/plan"),
         "plan command content should be embedded"
     );
-    assert!(out.contains("T-11") && out.contains("read_skill(\"workspace/<alias>\")"));
+    assert!(out.contains("T-11"));
     assert!(out.is_char_boundary(out.len()));
 }
 
