@@ -3,6 +3,15 @@
 All notable changes to this project will be documented in this file.
 <!-- markdownlint-disable line-length no-bare-urls ul-style emphasis-style -->
 
+## [2.0.0] - 2026-12-08
+
+### Code refactoring
+
+- Remove CLI hooks and deliver Coder MCP config (5e89091)  [**breaking**]
+
+**Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-1.9.4...openflows-2.0.0
+
+
 ## [1.9.4] - 2026-12-07
 
 ### Features
