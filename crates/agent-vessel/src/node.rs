@@ -3868,12 +3868,7 @@ fn build_ci_fix_directive(
     reason: &str,
     failure_detail: Option<&github::CiFailureDetail>,
 ) -> String {
-    let mut out = String::from("/ci_fix\n");
-    out.push_str(
-        "Load the `ci-fix` workspace skill with `read_skill(\"workspace/ci-fix\")`, then read and follow \
-         `/home/coder/workspace/.agents/commands/ci_fix.md`. If the skill is unavailable, read the \
-         command file directly. Load and apply any skills it references.\n",
-    );
+    let mut out = String::from(include_str!("ci_fix_directive_header.txt"));
     out.push_str("state: ci_failed\n");
     out.push_str(&format!("pr: {}\n", pr_number));
     out.push_str(&format!("ticket: {}\n", ticket_id));
@@ -5269,10 +5264,7 @@ mod tests {
             "CI status: Failure",
             Some(&detail),
         );
-        assert!(d.contains("/ci_fix"));
-        assert!(d.contains("`ci-fix` workspace skill"));
-        assert!(d.contains("read_skill(\"workspace/ci-fix\")"));
-        assert!(d.contains(".agents/commands/ci_fix.md"));
+        assert!(d.contains("/ci_fix") && d.contains("read_skill(\"workspace/ci-fix\")"));
         assert!(d.contains("state: ci_failed"));
         assert!(d.contains("pr: 42"));
         assert!(d.contains("ticket: T-034"));

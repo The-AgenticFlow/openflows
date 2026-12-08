@@ -1,0 +1,2 @@
+/ci_fix
+Load the `ci-fix` workspace skill with `read_skill("workspace/ci-fix")`, then read and follow `/home/coder/workspace/.agents/commands/ci_fix.md`. If the skill is unavailable, read the command file directly. Load and apply any skills it references.
