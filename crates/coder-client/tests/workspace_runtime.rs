@@ -600,6 +600,7 @@ of_require_repository\nof_install_role_instructions vessel\nof_install_coder_mcp
         "/vessel.agent.md",
         "/.agents/skills/",
         "/.agents/commands/",
+        "/.agents/.openflows-runtime-assets",
         "/.mcp.json",
         "/CODING.md",
         "/SECURITY.md",

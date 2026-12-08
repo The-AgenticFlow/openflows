@@ -504,7 +504,7 @@ of_install_role_instructions() {
     exclude=$(git -C "$OF_WORKSPACE" rev-parse --absolute-git-dir)/info/exclude
     mkdir -p "$(dirname "$exclude")"
     touch "$exclude"
-    for pattern in /AGENTS.md "/$role.agent.md" '/.agents/skills/' '/.agents/commands/' /CODING.md /SECURITY.md /REVIEW.md; do
+    for pattern in /AGENTS.md "/$role.agent.md" '/.agents/skills/' '/.agents/commands/' '/.agents/.openflows-runtime-assets' /CODING.md /SECURITY.md /REVIEW.md; do
         grep -qxF -- "$pattern" "$exclude" || printf '\n%s\n' "$pattern" >> "$exclude"
     done
     touch "$OF_WORKSPACE/.agents/.openflows-runtime-assets"
