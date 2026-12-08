@@ -392,6 +392,8 @@ resource "kubernetes_deployment_v1" "workspace" {
             command = ["cp", "/usr/local/bin/openflows", "/usr/local/bin/openflows-harness", "/programs/"]
             security_context {
               allow_privilege_escalation = false
+              run_as_non_root            = true
+              run_as_user                = 1000
               capabilities {
                 drop = ["ALL"]
               }
