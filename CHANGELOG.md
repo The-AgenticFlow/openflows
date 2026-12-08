@@ -5,12 +5,20 @@ All notable changes to this project will be documented in this file.
 
 ## [2.0.0] - 2026-12-08
 
+### Bug fixes
+
+- Runtime: Bump version for MCP bootstrap change (79f8158) (@Christiantyemele)
+
 ### Code refactoring
 
-- Remove CLI hooks and deliver Coder MCP config (5e89091)  [**breaking**]
+- Remove CLI hooks and deliver Coder MCP config (5e89091) (@Christiantyemele) [**breaking**]
+
+
+### Contributors
+
+- @Christiantyemele
 
 **Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-1.9.4...openflows-2.0.0
-
 
 ## [1.9.4] - 2026-12-07
 
@@ -26,11 +34,6 @@ All notable changes to this project will be documented in this file.
 ### Chores
 
 - Runtime: Version the workspace program volume layout (844889b) (@Christiantyemele)
-
-
-### Contributors
-
-- @Christiantyemele
 
 **Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-1.9.3...openflows-1.9.4
 
