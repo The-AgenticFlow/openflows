@@ -277,7 +277,6 @@ resource "coder_agent" "main" {
     OF_GITHUB_ACCESS=required
     OF_GITHUB_API_TOKEN=true
     OF_GIT_IDENTITY=required
-    OF_ROLE_HOOKS=true
     # A PR `branch` (rework) resumes the PR branch; otherwise ROLE/TICKET_ID.
     OF_CHECKOUT=assignment
     OF_TARGET_BRANCH="${local.safe_branch}"

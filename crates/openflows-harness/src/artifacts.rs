@@ -158,16 +158,11 @@ fn unpack(archive: &[u8], dir: &Path) -> Result<usize> {
             .with_context(|| format!("cannot read artifact {}", relative.display()))?;
         std::fs::write(&target, &content)
             .with_context(|| format!("cannot write artifact {}", target.display()))?;
-        // Hooks are executed directly; everything else is read as data.
+        // The bundle contains Coder context data, not executable hook scripts.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = if relative.extension().is_some_and(|ext| ext == "sh") {
-                0o755
-            } else {
-                0o644
-            };
-            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(mode))
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644))
                 .with_context(|| format!("cannot set permissions on {}", target.display()))?;
         }
         files += 1;
@@ -218,7 +213,7 @@ mod tests {
             .is_file());
         assert!(dir
             .path()
-            .join("plugin/hooks/forge/session_start.sh")
+            .join("orchestration/plugin/mcp/.mcp.json")
             .is_file());
     }
 
@@ -233,7 +228,7 @@ mod tests {
     }
 
     #[test]
-    fn hooks_are_executable_and_data_is_not() {
+    fn installed_assets_are_data() {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -241,7 +236,7 @@ mod tests {
             let digest = workspace_assets::digest(&archive);
             let dir = tempfile::tempdir().unwrap();
             install(&archive, &digest, None, dir.path()).unwrap();
-            let hook = std::fs::metadata(dir.path().join("plugin/hooks/forge/session_start.sh"))
+            let mcp = std::fs::metadata(dir.path().join("orchestration/plugin/mcp/.mcp.json"))
                 .unwrap()
                 .permissions()
                 .mode()
@@ -252,7 +247,7 @@ mod tests {
                     .permissions()
                     .mode()
                     & 0o777;
-            assert_eq!(hook, 0o755);
+            assert_eq!(mcp, 0o644);
             assert_eq!(persona, 0o644);
         }
     }
@@ -264,7 +259,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         install(&archive, &digest, None, dir.path()).unwrap();
 
-        // A hook or command removed by a later release must not survive.
+        // A command removed by a later release must not survive.
         let stale = dir.path().join("orchestration/plugin/commands/removed.md");
         std::fs::write(&stale, "stale").unwrap();
         install(&archive, &digest, None, dir.path()).unwrap();
