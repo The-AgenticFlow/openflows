@@ -5,8 +5,16 @@ All notable changes to this project will be documented in this file.
 
 ## [2.0.1] - 2026-12-08
 
-**Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-2.0.0...openflows-2.0.1
+### Bug fixes
 
+- Templates: Run the stage-programs init container as non-root (dbb7347) (@onelrian)
+
+
+### Contributors
+
+- @onelrian
+
+**Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-2.0.0...openflows-2.0.1
 
 ## [2.0.0] - 2026-12-08
 
@@ -17,11 +25,6 @@ All notable changes to this project will be documented in this file.
 ### Code refactoring
 
 - Remove CLI hooks and deliver Coder MCP config (5e89091) (@Christiantyemele) [**breaking**]
-
-
-### Contributors
-
-- @Christiantyemele
 
 **Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-1.9.4...openflows-2.0.0
 
