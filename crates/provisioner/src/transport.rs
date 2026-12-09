@@ -28,7 +28,7 @@ pub trait WorkspaceTransport: Send + Sync {
     async fn list_directory(&self, path: &str) -> Result<Vec<DirEntry>>;
     async fn symlink_or_copy(&self, source: &Path, target: &str) -> Result<()>;
     async fn create_dir_all(&self, path: &str) -> Result<()>;
-    async fn path_exists(&self, path: &str) -> bool;
+    async fn path_exists(&self, path: &str) -> Result<bool>;
     async fn remove_dir_all(&self, path: &str) -> Result<()>;
     async fn copy_file(&self, source_local: &Path, target: &str) -> Result<()>;
 }
@@ -174,13 +174,20 @@ impl WorkspaceTransport for CoderTransport {
         Ok(())
     }
 
-    async fn path_exists(&self, path: &str) -> bool {
+    async fn path_exists(&self, path: &str) -> Result<bool> {
         let escaped_path = shell_escape(path);
-        self.client
+        let output = self
+            .client
             .workspace_exec(&self.workspace_id, &format!("test -e {}", escaped_path))
-            .await
-            .map(|o| o.exit_code == 0)
-            .unwrap_or(false)
+            .await?;
+        match output.exit_code {
+            0 => Ok(true),
+            1 => Ok(false),
+            code => anyhow::bail!(
+                "path_exists failed for {path} with exit code {code}: {}",
+                output.stderr
+            ),
+        }
     }
 
     async fn remove_dir_all(&self, path: &str) -> Result<()> {
