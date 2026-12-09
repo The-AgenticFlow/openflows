@@ -40,12 +40,15 @@ const ORCHESTRATION_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct OrchestrationResolver {
     candidates: Vec<std::path::PathBuf>,
     orchestrator_dir: std::path::PathBuf,
+    // Where files go when the resolved directory is read-only (image-owned layout).
+    home: std::path::PathBuf,
 }
 
 impl OrchestrationResolver {
     pub fn new() -> Result<Self> {
         let tenant = config::TenantConfig::init_from_env()?;
-        let openflows_home_path = Some(tenant.openflows_home());
+        let home = tenant.openflows_home();
+        let openflows_home_path = Some(home.clone());
 
         let mut candidates: Vec<std::path::PathBuf> = Vec::new();
 
@@ -101,6 +104,7 @@ impl OrchestrationResolver {
         Ok(Self {
             candidates,
             orchestrator_dir,
+            home,
         })
     }
 
@@ -119,7 +123,31 @@ impl OrchestrationResolver {
             .map(|s| s.trim().to_string())
     }
 
-    pub fn ensure_orchestration_dir(&self) -> Result<std::path::PathBuf> {
+    /// Make sure the bundled orchestration files exist and return their directory.
+    ///
+    /// A runtime image can seed a read-only `orchestration/` next to the binary. When
+    /// writing there is refused, the seeded files are copied to the tenant home and
+    /// that becomes the orchestrator dir, so the controller still starts.
+    pub fn ensure_orchestration_dir(&mut self) -> Result<std::path::PathBuf> {
+        match self.materialize() {
+            Err(e) if is_not_writable(&e) && self.orchestrator_dir != self.home => {
+                let seed = self.orchestrator_dir.join("orchestration");
+                warn!(
+                    dir = %seed.display(),
+                    home = %self.home.display(),
+                    error = %e,
+                    "Orchestration dir is not writable; using the tenant home instead"
+                );
+                self.orchestrator_dir = self.home.clone();
+                copy_missing(&seed, &self.home.join("orchestration"))
+                    .context("Failed to copy the seeded orchestration files to the tenant home")?;
+                self.materialize()
+            }
+            result => result,
+        }
+    }
+
+    fn materialize(&self) -> Result<std::path::PathBuf> {
         let orch_dir = self.orchestrator_dir.join("orchestration");
 
         // Read the previously recorded version BEFORE writing anything,
@@ -308,6 +336,46 @@ impl OrchestrationResolver {
     }
 }
 
+/// True when `err` was caused by a refused write (permissions or a read-only mount).
+fn is_not_writable(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| {
+        cause.downcast_ref::<std::io::Error>().is_some_and(|io| {
+            matches!(
+                io.kind(),
+                std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
+            )
+        })
+    })
+}
+
+/// Copy every file under `src` that is not already under `dst`, keeping the copy writable.
+fn copy_missing(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
+    if !src.is_dir() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dst)
+        .with_context(|| format!("Failed to create directory {}", dst.display()))?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let target = dst.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_missing(&entry.path(), &target)?;
+        } else if !target.exists() {
+            std::fs::copy(entry.path(), &target)
+                .with_context(|| format!("Failed to copy {}", target.display()))?;
+            // A copy keeps the source mode; the image's files may be read-only.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mut perms = std::fs::metadata(&target)?.permissions();
+                perms.set_mode(perms.mode() | 0o200);
+                std::fs::set_permissions(&target, perms)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod worker_mcp_tests {
     #[test]
@@ -335,5 +403,119 @@ mod worker_mcp_tests {
                 .unwrap(),
             "sentinel-review\nsentinel-criteria\nshared-harness-protocol\n"
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod read_only_seed_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn chmod_tree(dir: &std::path::Path, dir_mode: u32, file_mode: u32) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                chmod_tree(&path, dir_mode, file_mode);
+            } else {
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(file_mode))
+                    .unwrap();
+            }
+        }
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(dir_mode)).unwrap();
+    }
+
+    /// A runtime image seeds `<dir>/orchestration` for one role, owned by root and read-only.
+    struct ReadOnlySeed {
+        dir: tempfile::TempDir,
+    }
+
+    impl ReadOnlySeed {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let agents = dir.path().join("orchestration/agent/agents");
+            std::fs::create_dir_all(&agents).unwrap();
+            std::fs::write(agents.join("nexus.agent.md"), "image-seeded persona").unwrap();
+            std::fs::write(dir.path().join("orchestration/agent/registry.json"), "{}").unwrap();
+            std::fs::write(dir.path().join("orchestration/.version"), "0.0.1").unwrap();
+            chmod_tree(&dir.path().join("orchestration"), 0o555, 0o444);
+            Self { dir }
+        }
+
+        fn path(&self) -> &std::path::Path {
+            self.dir.path()
+        }
+
+        /// Root ignores file modes, so a "read-only" seed proves nothing there.
+        fn is_enforced(&self) -> bool {
+            std::fs::write(self.path().join("orchestration/probe"), b"").is_err()
+        }
+    }
+
+    impl Drop for ReadOnlySeed {
+        fn drop(&mut self) {
+            chmod_tree(&self.dir.path().join("orchestration"), 0o755, 0o644);
+        }
+    }
+
+    fn resolver(
+        orchestrator_dir: &std::path::Path,
+        home: &std::path::Path,
+    ) -> OrchestrationResolver {
+        OrchestrationResolver {
+            candidates: vec![orchestrator_dir.to_path_buf()],
+            orchestrator_dir: orchestrator_dir.to_path_buf(),
+            home: home.to_path_buf(),
+        }
+    }
+
+    #[test]
+    fn falls_back_to_the_home_when_the_seeded_dir_is_read_only() {
+        let seed = ReadOnlySeed::new();
+        if !seed.is_enforced() {
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        let mut resolver = resolver(seed.path(), home.path());
+
+        let dir = resolver.ensure_orchestration_dir().unwrap();
+
+        assert_eq!(dir, home.path().join("orchestration"));
+        assert_eq!(resolver.orchestrator_dir(), home.path());
+        // What the image seeded is kept, not replaced by the bundled default.
+        assert_eq!(
+            std::fs::read_to_string(dir.join("agent/agents/nexus.agent.md")).unwrap(),
+            "image-seeded persona"
+        );
+        // What the image did not seed is filled in from the bundle.
+        assert!(dir.join("agent/agents/forge.agent.md").is_file());
+        resolver.validate().unwrap();
+        // The copies are writable, which the controller needs to persist a tenant registry.
+        std::fs::write(resolver.registry_path(), "{\"team\":[]}").unwrap();
+    }
+
+    #[test]
+    fn keeps_the_resolved_dir_when_it_is_writable() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let mut resolver = resolver(dir.path(), home.path());
+
+        resolver.ensure_orchestration_dir().unwrap();
+
+        assert_eq!(resolver.orchestrator_dir(), dir.path());
+        assert!(dir
+            .path()
+            .join("orchestration/agent/agents/forge.agent.md")
+            .is_file());
+        assert!(!home.path().join("orchestration").exists());
+    }
+
+    #[test]
+    fn only_refused_writes_trigger_the_fallback() {
+        let denied = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+            .context("Failed to write bundled file");
+        assert!(is_not_writable(&denied));
+        assert!(!is_not_writable(&anyhow::anyhow!("something else")));
+        let missing = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::NotFound));
+        assert!(!is_not_writable(&missing));
     }
 }
