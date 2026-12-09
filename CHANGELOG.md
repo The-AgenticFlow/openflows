@@ -3,6 +3,15 @@
 All notable changes to this project will be documented in this file.
 <!-- markdownlint-disable line-length no-bare-urls ul-style emphasis-style -->
 
+## [2.0.2] - 2026-12-09
+
+### Bug fixes
+
+- Controller: Start from a read-only orchestration dir and mask the Redis URL in logs (db9bb91)
+
+**Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-2.0.1...openflows-2.0.2
+
+
 ## [2.0.1] - 2026-12-08
 
 ### Bug fixes
