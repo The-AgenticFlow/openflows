@@ -82,21 +82,6 @@ impl OrchestrationResolver {
         })
     }
 
-    fn write_version_file(&self, orch_dir: &std::path::Path) -> Result<()> {
-        let version_path = orch_dir.join(".version");
-        std::fs::write(&version_path, ORCHESTRATION_VERSION).with_context(|| {
-            format!("Failed to write version file to {}", version_path.display())
-        })?;
-        Ok(())
-    }
-
-    fn read_disk_version(&self, orch_dir: &std::path::Path) -> Option<String> {
-        let version_path = orch_dir.join(".version");
-        std::fs::read_to_string(version_path)
-            .ok()
-            .map(|s| s.trim().to_string())
-    }
-
     /// Make sure the bundled orchestration files exist and return their directory.
     ///
     /// A runtime image can seed a read-only `orchestration/` next to the binary. When
@@ -123,9 +108,6 @@ impl OrchestrationResolver {
 
     fn materialize(&self) -> Result<std::path::PathBuf> {
         let orch_dir = self.orchestrator_dir.join("orchestration");
-
-        // Read the previously recorded version BEFORE writing anything,
-        // so we can detect stale on-disk files.
 
         let mut written = 0usize;
 
@@ -167,19 +149,6 @@ impl OrchestrationResolver {
             );
         }
 
-        if let Some(ref dv) = disk_version {
-            if dv != ORCHESTRATION_VERSION {
-                warn!(
-                    disk_version = %dv,
-                    bundled_version = ORCHESTRATION_VERSION,
-                    dir = %orch_dir.display(),
-                    "Orchestration files on disk are from an older version ({}). \
-                     Run 'openflows --reset-orchestration' to update them.",
-                    dv
-                );
-            }
-        }
-
         Ok(orch_dir)
     }
 
@@ -219,7 +188,7 @@ impl OrchestrationResolver {
             anyhow::bail!(
                 "orchestration/agent/registry.json not found at {}\n\
                  Searched: {}\n\
-                 Run 'openflows --reset-orchestration' to regenerate all files from defaults.",
+                 Install the pinned workspace runtime assets before starting OpenFlows.",
                 registry.display(),
                 self.candidates
                     .iter()
@@ -343,7 +312,7 @@ mod read_only_seed_tests {
     }
 
     #[test]
-    fn falls_back_to_the_home_when_the_seeded_dir_is_read_only() {
+    fn keeps_runtime_assets_in_the_read_only_seed() {
         let seed = ReadOnlySeed::new();
         if !seed.is_enforced() {
             return;
@@ -353,33 +322,41 @@ mod read_only_seed_tests {
 
         let dir = resolver.ensure_orchestration_dir().unwrap();
 
-        assert_eq!(dir, home.path().join("orchestration"));
-        assert_eq!(resolver.orchestrator_dir(), home.path());
-        // What the image seeded is kept, not replaced by the bundled default.
+        assert_eq!(dir, seed.path().join("orchestration"));
+        assert_eq!(resolver.orchestrator_dir(), seed.path());
         assert_eq!(
             std::fs::read_to_string(dir.join("agent/agents/nexus.agent.md")).unwrap(),
             "image-seeded persona"
         );
-        // What the image did not seed is filled in from the bundle.
-        assert!(dir.join("agent/agents/forge.agent.md").is_file());
+        assert!(!dir.join("agent/agents/forge.agent.md").exists());
         resolver.validate().unwrap();
-        // The copies are writable, which the controller needs to persist a tenant registry.
-        std::fs::write(resolver.registry_path(), "{\"team\":[]}").unwrap();
+        assert!(!home.path().join("orchestration").exists());
     }
 
     #[test]
     fn keeps_the_resolved_dir_when_it_is_writable() {
         let dir = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("orchestration/agent/agents")).unwrap();
+        std::fs::write(
+            dir.path().join("orchestration/agent/agents/nexus.agent.md"),
+            "runtime persona",
+        )
+        .unwrap();
         let mut resolver = resolver(dir.path(), home.path());
 
         resolver.ensure_orchestration_dir().unwrap();
 
         assert_eq!(resolver.orchestrator_dir(), dir.path());
-        assert!(dir
+        assert!(!dir
             .path()
             .join("orchestration/agent/agents/forge.agent.md")
-            .is_file());
+            .exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("orchestration/agent/agents/nexus.agent.md"))
+                .unwrap(),
+            "runtime persona"
+        );
         assert!(!home.path().join("orchestration").exists());
     }
 
