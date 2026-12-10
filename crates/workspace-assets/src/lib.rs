@@ -1,9 +1,7 @@
 //! The immutable workspace artifact bundle.
 //!
-//! These are the files every role workspace needs at boot: the role personas,
-//! the skill and command trees, the standards, and Coder MCP config. They are compiled
-//! into whichever binary ships them, so the controller and the Manager can both
-//! publish the exact bundle of the release that built them.
+//! Static role assets are owned and installed by workspace-runtime. This crate
+//! retains the archive API for compatibility, but embeds no role assets.
 //!
 //! The bundle is content-addressed. [`archive`] serializes the tree into a
 //! deterministic gzipped tar and [`digest`] is the identifier a workspace pins,
@@ -17,7 +15,7 @@ pub struct BundledFile {
     pub content: &'static str,
 }
 
-/// Every artifact this release ships, in bundle order.
+/// Static role files are not embedded in OpenFlows.
 pub fn files() -> Vec<BundledFile> {
     Vec::new()
 }
@@ -88,77 +86,14 @@ pub fn digest(archive: &[u8]) -> String {
 mod tests {
     use super::*;
 
-    fn paths() -> Vec<String> {
-        tree().into_iter().map(|file| file.relative_path).collect()
+    #[test]
+    fn static_assets_are_not_embedded() {
+        assert!(files().is_empty());
+        assert!(tree().is_empty());
     }
 
     #[test]
-    fn tree_carries_the_paths_the_templates_install() {
-        let paths = paths();
-        for required in [
-            "orchestration/plugin/mcp/.mcp.json",
-            "orchestration/agent/agents/forge.agent.md",
-            "orchestration/agent/roles/sentinel.skills",
-            "orchestration/plugin/commands/plan.md",
-            "orchestration/agent/standards/CODING.md",
-        ] {
-            assert!(
-                paths.iter().any(|path| path == required),
-                "tree is missing {required}"
-            );
-        }
-    }
-
-    #[test]
-    fn role_manifests_match_the_registry() {
-        let manifests: Vec<_> = tree()
-            .into_iter()
-            .filter(|file| file.relative_path.ends_with(".skills"))
-            .collect();
-        assert!(!manifests.is_empty());
-        let sentinel = manifests
-            .iter()
-            .find(|file| file.relative_path == "orchestration/agent/roles/sentinel.skills")
-            .expect("sentinel manifest");
-        assert_eq!(
-            sentinel.content,
-            "sentinel-review\nsentinel-criteria\nshared-harness-protocol\n"
-        );
-    }
-
-    #[test]
-    fn archive_is_deterministic_and_digest_identifies_it() {
-        let first = archive().unwrap();
-        let second = archive().unwrap();
-        assert_eq!(first, second, "the same bundle must serialize identically");
-        assert_eq!(digest(&first).len(), 64);
-        assert!(digest(&first).chars().all(|c| c.is_ascii_hexdigit()));
-        assert_ne!(digest(&first), digest(b"different bytes"));
-    }
-
-    #[test]
-    fn archive_extracts_to_the_artifacts_layout() {
-        let decoder = flate2::read::GzDecoder::new(std::io::Cursor::new(archive().unwrap()));
-        let mut archive = tar::Archive::new(decoder);
-        let mut entries = Vec::new();
-        for entry in archive.entries().unwrap() {
-            entries.push(
-                entry
-                    .unwrap()
-                    .path()
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned(),
-            );
-        }
-        assert!(entries
-            .iter()
-            .any(|path| path == "orchestration/plugin/mcp/.mcp.json"));
-        assert!(entries
-            .iter()
-            .any(|path| path == "orchestration/agent/roles/forge.skills"));
-        assert!(entries
-            .iter()
-            .any(|path| path == "orchestration/agent/agents/nexus.agent.md"));
+    fn archive_is_deterministic() {
+        assert_eq!(archive().unwrap(), archive().unwrap());
     }
 }

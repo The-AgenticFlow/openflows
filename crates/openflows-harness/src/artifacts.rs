@@ -206,15 +206,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let installed = install(&archive, &digest, Some(&digest), dir.path()).unwrap();
         assert_eq!(installed.digest, digest);
-        assert!(installed.files > 0);
-        assert!(dir
+        assert_eq!(installed.files, 0);
+        assert!(!dir
             .path()
             .join("orchestration/agent/agents/forge.agent.md")
-            .is_file());
-        assert!(dir
-            .path()
-            .join("orchestration/plugin/mcp/.mcp.json")
-            .is_file());
+            .exists());
     }
 
     #[test]
@@ -225,31 +221,6 @@ mod tests {
         let first = install(&archive, &digest, None, dir.path()).unwrap();
         let second = install(&archive, &digest, None, dir.path()).unwrap();
         assert_eq!(first, second);
-    }
-
-    #[test]
-    fn installed_assets_are_data() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let archive = sample_archive();
-            let digest = workspace_assets::digest(&archive);
-            let dir = tempfile::tempdir().unwrap();
-            install(&archive, &digest, None, dir.path()).unwrap();
-            let mcp = std::fs::metadata(dir.path().join("orchestration/plugin/mcp/.mcp.json"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777;
-            let persona =
-                std::fs::metadata(dir.path().join("orchestration/agent/agents/forge.agent.md"))
-                    .unwrap()
-                    .permissions()
-                    .mode()
-                    & 0o777;
-            assert_eq!(mcp, 0o644);
-            assert_eq!(persona, 0o644);
-        }
     }
 
     #[test]
@@ -303,6 +274,6 @@ mod tests {
                 "unexpected error for {path}: {error}"
             );
         }
-        assert!(safe_relative(Path::new("orchestration/agent/agents/forge.agent.md")).is_ok());
+        assert!(safe_relative(Path::new("orchestration/role-assets/runtime-owned")).is_ok());
     }
 }
