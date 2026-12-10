@@ -169,27 +169,26 @@ impl InterventionEvent {
             && self.severity == Severity::Critical;
         let decision = if required_action || meaningful_failure {
             DecisionType::ActionRequest
-        } else if self.event_type == Done {
-            DecisionType::Informational
-        } else if mode == Mode::HandsOn
-            && matches!(
-                self.event_type,
-                PlanningStarted
-                    | PlanReady
-                    | PlanReviewApproved
-                    | PlanReviewRejected
-                    | BuildingStarted
-                    | TestingStarted
-                    | TestingVerified
-                    | TestingRejected
-                    | PrOpened
-                    | PrReviewApproved
-                    | PrReviewRejected
-                    | RecoveryStarted
-                    | CiFailed
-                    | MergeConflict
-                    | ChatError
-            )
+        } else if self.event_type == Done
+            || (mode == Mode::HandsOn
+                && matches!(
+                    self.event_type,
+                    PlanningStarted
+                        | PlanReady
+                        | PlanReviewApproved
+                        | PlanReviewRejected
+                        | BuildingStarted
+                        | TestingStarted
+                        | TestingVerified
+                        | TestingRejected
+                        | PrOpened
+                        | PrReviewApproved
+                        | PrReviewRejected
+                        | RecoveryStarted
+                        | CiFailed
+                        | MergeConflict
+                        | ChatError
+                ))
         {
             DecisionType::Informational
         } else {
