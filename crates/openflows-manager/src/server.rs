@@ -113,6 +113,8 @@ pub struct ManagerServices {
     /// Durable tenant-provisioning worker, present alongside the org worker
     /// when a Coder adapter is configured. `None` in pure local/test mode.
     pub tenant_provision: Option<crate::provisioning::TenantProvisionWorker>,
+    /// Tenant backlogs: the only source of new agent work.
+    pub backlog: crate::backlog::BacklogService,
 }
 
 /// The secret-provider adapter name for the isolated in-memory provider.
@@ -276,7 +278,7 @@ impl ManagerServices {
                     exp: chrono::Utc::now().timestamp() + 540,
                 },
             )),
-            std::sync::Arc::new(UnconfiguredAppApi),
+            std::sync::Arc::new(crate::connections::github_app::UnconfiguredAppApi),
             None,
         )
     }
@@ -439,6 +441,16 @@ impl ManagerServices {
             tenant_runtime.clone(),
             quotas.clone(),
         );
+        let backlog = crate::backlog::BacklogService::new(
+            pool.clone(),
+            org_repo.clone(),
+            idempotency.clone(),
+            Arc::new(crate::backlog::github::RealIssueSource::new(
+                app_api.clone(),
+                app_signer.clone(),
+                auth_config.github_api_base.clone(),
+            )),
+        );
 
         ManagerServices {
             db,
@@ -477,6 +489,7 @@ impl ManagerServices {
             release_approvals,
             org_provision: None,
             tenant_provision: None,
+            backlog,
         }
     }
 
@@ -813,64 +826,6 @@ impl crate::auth::github::GithubAuth for UnconfiguredGithub {
         Err(ManagerError::Config(
             "GitHub authentication is not configured".into(),
         ))
-    }
-}
-
-/// A GitHub App API adapter that fails closed when no provider is configured.
-/// Used in pure-local/test mode so unauthenticated App calls never silently
-/// succeed.
-struct UnconfiguredAppApi;
-
-#[async_trait::async_trait]
-impl crate::connections::GithubAppApi for UnconfiguredAppApi {
-    async fn installation(
-        &self,
-        _: &crate::connections::SignedAppJwt,
-        _: i64,
-    ) -> Result<Option<crate::connections::github_app::Installation>, ManagerError> {
-        Err(ManagerError::Config("GitHub App is not configured".into()))
-    }
-    async fn accessible_installations(
-        &self,
-        _: &str,
-    ) -> Result<Vec<crate::connections::github_app::AccessibleInstallation>, ManagerError> {
-        Err(ManagerError::Config("GitHub App is not configured".into()))
-    }
-    async fn fetch_user(&self, _: &str) -> Result<crate::auth::github::GithubUser, ManagerError> {
-        Err(ManagerError::Config("GitHub App is not configured".into()))
-    }
-    async fn organization_membership(
-        &self,
-        _: &str,
-        _: &str,
-    ) -> Result<Option<crate::connections::github_app::OrgMembership>, ManagerError> {
-        Err(ManagerError::Config("GitHub App is not configured".into()))
-    }
-    async fn installation_repositories(
-        &self,
-        _: &crate::connections::SignedAppJwt,
-        _: i64,
-        _: u32,
-        _: u32,
-    ) -> Result<Vec<crate::connections::github_app::RepoRef>, ManagerError> {
-        Err(ManagerError::Config("GitHub App is not configured".into()))
-    }
-    async fn exchange_installation_token(
-        &self,
-        _: &crate::connections::SignedAppJwt,
-        _: i64,
-        _: &[i64],
-        _: &std::collections::BTreeMap<String, String>,
-    ) -> Result<crate::connections::github_app::InstallationToken, ManagerError> {
-        Err(ManagerError::Config("GitHub App is not configured".into()))
-    }
-    async fn revoke_installation_token(
-        &self,
-        _: &crate::connections::SignedAppJwt,
-        _: i64,
-        _: &str,
-    ) -> Result<(), ManagerError> {
-        Err(ManagerError::Config("GitHub App is not configured".into()))
     }
 }
 

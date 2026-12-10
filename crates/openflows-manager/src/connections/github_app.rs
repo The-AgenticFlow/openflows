@@ -571,3 +571,60 @@ struct TokenResponse {
 struct TokenRepository {
     id: i64,
 }
+/// A GitHub App API adapter that fails closed when no provider is configured.
+/// Used in pure-local/test mode so unauthenticated App calls never silently
+/// succeed.
+pub(crate) struct UnconfiguredAppApi;
+
+#[async_trait::async_trait]
+impl crate::connections::GithubAppApi for UnconfiguredAppApi {
+    async fn installation(
+        &self,
+        _: &crate::connections::SignedAppJwt,
+        _: i64,
+    ) -> Result<Option<crate::connections::github_app::Installation>, ManagerError> {
+        Err(ManagerError::Config("GitHub App is not configured".into()))
+    }
+    async fn accessible_installations(
+        &self,
+        _: &str,
+    ) -> Result<Vec<crate::connections::github_app::AccessibleInstallation>, ManagerError> {
+        Err(ManagerError::Config("GitHub App is not configured".into()))
+    }
+    async fn fetch_user(&self, _: &str) -> Result<crate::auth::github::GithubUser, ManagerError> {
+        Err(ManagerError::Config("GitHub App is not configured".into()))
+    }
+    async fn organization_membership(
+        &self,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<crate::connections::github_app::OrgMembership>, ManagerError> {
+        Err(ManagerError::Config("GitHub App is not configured".into()))
+    }
+    async fn installation_repositories(
+        &self,
+        _: &crate::connections::SignedAppJwt,
+        _: i64,
+        _: u32,
+        _: u32,
+    ) -> Result<Vec<crate::connections::github_app::RepoRef>, ManagerError> {
+        Err(ManagerError::Config("GitHub App is not configured".into()))
+    }
+    async fn exchange_installation_token(
+        &self,
+        _: &crate::connections::SignedAppJwt,
+        _: i64,
+        _: &[i64],
+        _: &std::collections::BTreeMap<String, String>,
+    ) -> Result<crate::connections::github_app::InstallationToken, ManagerError> {
+        Err(ManagerError::Config("GitHub App is not configured".into()))
+    }
+    async fn revoke_installation_token(
+        &self,
+        _: &crate::connections::SignedAppJwt,
+        _: i64,
+        _: &str,
+    ) -> Result<(), ManagerError> {
+        Err(ManagerError::Config("GitHub App is not configured".into()))
+    }
+}

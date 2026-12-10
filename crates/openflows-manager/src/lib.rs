@@ -2,6 +2,7 @@
 
 pub mod audit;
 pub mod auth;
+pub mod backlog;
 pub mod coder;
 pub mod config;
 pub mod connections;
