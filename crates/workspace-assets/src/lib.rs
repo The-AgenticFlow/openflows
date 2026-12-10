@@ -15,9 +15,12 @@ pub struct BundledFile {
     pub content: &'static str,
 }
 
-/// Static role files are not embedded in OpenFlows.
+/// Only the controller registry is embedded; static role files come from the runtime.
 pub fn files() -> Vec<BundledFile> {
-    Vec::new()
+    vec![BundledFile {
+        relative_path: "agent/registry.json",
+        content: include_str!("../../../orchestration/agent/registry.json"),
+    }]
 }
 
 /// One file of the artifacts tree, at the path a workspace reads it from.
@@ -88,8 +91,9 @@ mod tests {
 
     #[test]
     fn static_assets_are_not_embedded() {
-        assert!(files().is_empty());
-        assert!(tree().is_empty());
+        assert_eq!(files().len(), 1);
+        assert_eq!(files()[0].relative_path, "agent/registry.json");
+        assert_eq!(tree().len(), 1);
     }
 
     #[test]

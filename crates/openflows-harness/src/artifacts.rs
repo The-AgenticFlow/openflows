@@ -2,8 +2,7 @@
 //!
 //! Every hosted role workspace installs its role assets from its pinned image,
 //! so no workspace fetches static assets over the network. The bundle compiled
-//! into this binary remains only for the local development path until its own
-//! migration is agreed.
+//! into this binary retains only the controller registry.
 //!
 //! The digest is verified before anything is written and entries are confined
 //! to the install directory, so a corrupted bundle changes nothing.
@@ -122,6 +121,7 @@ fn swap_into_place(staging: &Path, target: &Path) -> Result<()> {
 }
 
 fn unpack(archive: &[u8], dir: &Path) -> Result<usize> {
+    std::fs::create_dir_all(dir)?;
     let decoder = flate2::read::GzDecoder::new(std::io::Cursor::new(archive));
     let mut tar = tar::Archive::new(decoder);
     let mut files = 0usize;
@@ -206,7 +206,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let installed = install(&archive, &digest, Some(&digest), dir.path()).unwrap();
         assert_eq!(installed.digest, digest);
-        assert_eq!(installed.files, 0);
+        assert_eq!(installed.files, 1);
+        assert!(dir
+            .path()
+            .join("orchestration/agent/registry.json")
+            .is_file());
         assert!(!dir
             .path()
             .join("orchestration/agent/agents/forge.agent.md")
