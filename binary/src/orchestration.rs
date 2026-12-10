@@ -6,35 +6,6 @@ use workspace_assets::files as bundled_files;
 
 pub use workspace_assets::BundledFile;
 
-/// Publish the complete instruction bundle (personas, skills, commands,
-/// standards, MCP config and the per-role skill manifests) for hosted workers.
-/// Worker templates materialize the role persona, commands, standards and
-/// skills into the customer checkout before emitting their readiness heartbeat.
-pub fn publish_worker_instructions(artifacts_dir: &std::path::Path) -> Result<()> {
-    publish_paths(artifacts_dir, "orchestration/")
-}
-
-fn publish_paths(artifacts_dir: &std::path::Path, prefix: &str) -> Result<()> {
-    for file in workspace_assets::tree()
-        .into_iter()
-        .filter(|file| file.relative_path.starts_with(prefix))
-    {
-        let target = artifacts_dir.join(&file.relative_path);
-        std::fs::create_dir_all(target.parent().unwrap())?;
-        std::fs::write(&target, file.content)
-            .with_context(|| format!("Cannot publish worker artifact {}", target.display()))?;
-        if file.relative_path.ends_with(".sh") {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))
-                    .with_context(|| format!("Cannot set permissions on {}", target.display()))?;
-            }
-        }
-    }
-    Ok(())
-}
-
 const ORCHESTRATION_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct OrchestrationResolver {
@@ -307,36 +278,6 @@ fn copy_missing(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod worker_mcp_tests {
-    #[test]
-    fn publishes_complete_worker_instructions_without_a_source_checkout() {
-        let dir = tempfile::tempdir().unwrap();
-        super::publish_worker_instructions(dir.path()).unwrap();
-        assert!(dir
-            .path()
-            .join("orchestration/agent/agents/forge.agent.md")
-            .is_file());
-        assert!(dir
-            .path()
-            .join("orchestration/plugin/skills/forge-planning/SKILL.md")
-            .is_file());
-        assert!(dir
-            .path()
-            .join("orchestration/plugin/commands/plan.md")
-            .is_file());
-        assert!(dir
-            .path()
-            .join("orchestration/plugin/mcp/.mcp.json")
-            .is_file());
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join("orchestration/agent/roles/sentinel.skills"))
-                .unwrap(),
-            "sentinel-review\nsentinel-criteria\nshared-harness-protocol\n"
-        );
-    }
 }
 
 #[cfg(all(test, unix))]
