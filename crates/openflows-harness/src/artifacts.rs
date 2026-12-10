@@ -236,6 +236,7 @@ mod tests {
 
         // A command removed by a later release must not survive.
         let stale = dir.path().join("orchestration/plugin/commands/removed.md");
+        std::fs::create_dir_all(stale.parent().unwrap()).unwrap();
         std::fs::write(&stale, "stale").unwrap();
         install(&archive, &digest, None, dir.path()).unwrap();
         assert!(!stale.exists(), "a stale file from the old bundle survived");
