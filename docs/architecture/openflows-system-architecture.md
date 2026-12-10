@@ -437,7 +437,7 @@ Why the harness exists:
 
 Roles are declared in the **agent registry** (schema v2). Render: FORGE (builder), SENTINEL (adversarial reviewer, plan mode), VESSEL (devops/merge), LORE (docs, optional), NEXUS (orchestrator). The registry is **defined and controlled entirely through the control plane** (see 3.6) — there is no registry file; the live `registry_json` is the sole source of truth, so `max_instances`, model, plan mode, skills, and MCP can be defined and retuned through the control panel with no restart.
 
-Each role's **persona** lives in `orchestration/agent/agents/{role}.agent.md` and is embedded into the session via hooks, giving the agent complete identity and capability context.
+Each role's **persona** is packaged by workspace-runtime and installed during workspace startup, giving the agent complete identity and capability context. OpenFlows' delayed Provisioner verifies the persona and required skills but never copies static role files.
 
 The registry is the control point for `plan_mode`, `max_instances`, `model` hint, `skills`, and `mcp`. Adding **skills, MCP servers, and models is config-only**; adding a **role** requires a persona, a workspace template, and a flow-graph routing entry.
 
@@ -486,19 +486,19 @@ The extension seam is the **live agent registry** (defined and managed entirely 
 
 ### 10.1 Custom Skills
 
-1. Create `orchestration/plugin/skills/my-skill/SKILL.md`.
+1. Add the skill to the appropriate workspace-runtime shared or role asset source and publish the role image.
 2. Reference it in the **live registry** under the role's `skills` array (apply via the control panel / `openflows control set-registry`):
    ```json
    { "id": "forge", "skills": ["forge-coding", "my-skill", "shared-harness-protocol"] }
    ```
-3. At workspace boot, the Provisioner materializes `SKILL.md` into `.agents/skills/<name>/`.
+3. Workspace-runtime installs role skills into `.agents/skills/<name>/` during startup; the Provisioner verifies that registry-required skills are present.
 4. The Coder Agent discovers skills there and loads them via the `read_skill` tool.
 
 Skills are scoped per role and ship alongside a `shared-harness-protocol` skill that teaches the coordination commands.
 
 ### 10.2 MCP servers (two ways, coexisting)
 
-- **Per-role via registry:** add the `mcp` object; the Provisioner writes it as `.mcp.json` in the workspace.
+- **Per-role via registry:** add the `mcp` object; runtime bootstrap writes the default `.mcp.json`, then the Provisioner merges registry servers while preserving existing workspace entries.
   ```json
   { "mcp": { "my-server": { "command": "npx", "args": ["-y", "@my-org/server"] } } }
   ```

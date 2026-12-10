@@ -297,12 +297,8 @@ of_install_artifact_bundle() {
         fi
     elif of_hosted; then
         of_fatal "hosted workspace without openflows-runtime: the pinned image must carry the role assets"
-    elif command -v openflows-harness >/dev/null 2>&1; then
-        mkdir -p "$ASSETS_DIR"
-        of_log "Installing bundled role assets into $ASSETS_DIR"
-        if ! openflows-harness artifacts install --dir "$ASSETS_DIR"; then
-            of_fatal "cannot install the workspace artifact bundle"
-        fi
+    else
+        of_fatal "workspace image is missing openflows-runtime; static role assets must come from the pinned runtime"
     fi
     # This directory was owned by the removed CLI hook installer.
     rm -rf "$OF_HOME/.openflows/hooks"

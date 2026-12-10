@@ -199,7 +199,7 @@ pub async fn build_bootstrap_context(
 
     // Put complete workspace paths before optional excerpts so truncation never
     // hides how to retrieve the authoritative instructions.
-    let mut index = format!("# Required instructions\nRead `/home/coder/workspace/AGENTS.md` and `/home/coder/workspace/{role}.agent.md`. File tools require absolute paths; resolve repository-relative paths against `/home/coder/workspace`. Startup excerpts are incomplete; read the full relevant files before acting.\n");
+    let mut index = format!("# Required instructions\nThe pinned workspace runtime supplies the role persona to Coder from `/home/coder/.coder/AGENTS.md`; it is already part of the agent context. File tools require absolute paths; resolve repository-relative paths against `/home/coder/workspace`. Startup excerpts are incomplete; read the full relevant files before acting.\n");
     if let Some(names) = ctx.skills_by_role.get(&role) {
         for name in names {
             index.push_str(&format!(
