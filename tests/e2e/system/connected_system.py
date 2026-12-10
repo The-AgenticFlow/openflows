@@ -16,8 +16,12 @@ WORKSPACES = {}
 HOOK_DENIALS = []
 
 
-def github(path, body=None, token='ci-operator-token'):
-    return bootstrap.request(GITHUB, '/repos/test/repo' + path, body, token)
+# Without a Manager, an issue reaches the agents only once it carries this label.
+READY_LABEL = 'openflows:ready'
+
+
+def github(path, body=None, token='ci-operator-token', method=None):
+    return bootstrap.request(GITHUB, '/repos/test/repo' + path, body, token, method=method)
 
 
 def docker(*args):
@@ -109,6 +113,23 @@ def docs_record():
     record = json.loads(next(line for line in reversed(result.stdout.splitlines()) if line.startswith('{')))
     save('docs-record.json', record)
     return record
+
+
+def issue_polls():
+    """How many times the controller has listed the repository's issues."""
+    return sum(1 for e in journal() if e['method'] == 'GET' and e['path'] == '/repos/test/repo/issues')
+
+
+def assert_unchosen_issue_is_ignored(nexus):
+    """An open issue nobody marked ready must not become work (#676)."""
+    start = issue_polls()
+    bootstrap.wait('Controller did not poll GitHub issues twice', lambda: issue_polls() >= start + 2, seconds=120)
+    observe()
+    tickets = operator_status().get('tickets') or []
+    assert all(t['id'] != 'T-001' for t in tickets), f'Controller took an issue nobody marked ready: {tickets}'
+    assert not role_workspaces('forge') and not github('/pulls'), \
+        'Controller started work on an issue nobody marked ready'
+    print('Unlabeled issue stayed out of the agents\' queue for two controller passes.', flush=True)
 
 
 def role_workspaces(role):
@@ -338,8 +359,11 @@ def run():
             'body': 'The committed answer is 41. Change it to 42, preserve the CI workflow, '
                 'and verify the exact committed candidate through SENTINEL before opening a PR.'})
         assert issue['number'] == 1
+        assert_unchosen_issue_is_ignored(nexus)
+        issue = github('/issues/1', {'labels': [READY_LABEL]}, method='PATCH')
+        assert [l['name'] for l in issue['labels']] == [READY_LABEL]
         save('issue.json', issue)
-        print('Created the issue through GitHub; waiting for plan rejection, A2A failure/repair, and PR.', flush=True)
+        print('Marked the issue ready; waiting for plan rejection, A2A failure/repair, and PR.', flush=True)
 
         def pull_opened():
             observe()
@@ -533,7 +557,7 @@ def run():
             'docs': docs})
         bootstrap.coder('/workspaces/' + workspace['id'] + '/builds', {'transition': 'delete'})
         bootstrap.wait('NEXUS deletion did not complete', lambda: not bootstrap.coder('/workspaces')['workspaces'])
-        print('PASS: actual issue routing, role chats, signed hooks, PreToolUse denial, plan/testing rejection loops, CI failure /ci_fix rework, repeated human REQUEST_CHANGES rework, second-reviewer approval after addressed change requests, controller restart recovery, human/CI gates, squash merge, acceptance, LORE docs gate and docs PR squash merge, and cleanup.', flush=True)
+        print('PASS: backlog gating of unchosen issues, actual issue routing, role chats, signed hooks, PreToolUse denial, plan/testing rejection loops, CI failure /ci_fix rework, repeated human REQUEST_CHANGES rework, second-reviewer approval after addressed change requests, controller restart recovery, human/CI gates, squash merge, acceptance, LORE docs gate and docs PR squash merge, and cleanup.', flush=True)
     finally:
         errors = []
         for collect in (observe, lambda: (ARTIFACTS / 'controller-final.log').write_text(
