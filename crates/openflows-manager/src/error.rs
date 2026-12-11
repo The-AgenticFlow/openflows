@@ -155,7 +155,7 @@ fn api_status(code: &str) -> u16 {
     match code {
         "NOT_FOUND" | "RESOURCE_NOT_FOUND" => 404,
         "CONFLICT" | "INSTALLATION_ALREADY_BOUND" | "CODER_SCOPE_MISMATCH" => 409,
-        "INVALID_INPUT" | "DEVICE_CODE_INVALID" => 422,
+        "INVALID_INPUT" | "DEVICE_CODE_INVALID" | "RECIPIENT_INELIGIBLE" => 422,
         "UNAUTHORIZED"
         | "MISSING_AUTH"
         | "AUTH_FAILED"

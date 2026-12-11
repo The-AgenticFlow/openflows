@@ -47,6 +47,13 @@ pub struct GithubUser {
     pub display_name: Option<String>,
 }
 
+/// Contact data attested by GitHub for the signed-in user. This is never an
+/// authorization subject; the numeric GitHub id remains the identity key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedGithubEmail {
+    pub email: String,
+}
+
 /// The result of resolving a GitHub login to an immutable id (invitations).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GithubUserLookup {
@@ -88,6 +95,15 @@ pub trait GithubAuth: Send + Sync {
 
     /// Fetch the authenticated user for a user access token.
     async fn fetch_user(&self, token: &str) -> Result<GithubUser, ManagerError>;
+
+    /// Return only the verified primary address. Fixtures without an email
+    /// grant may return None; login must remain possible without email setup.
+    async fn fetch_verified_email(
+        &self,
+        _token: &str,
+    ) -> Result<Option<VerifiedGithubEmail>, ManagerError> {
+        Ok(None)
+    }
 
     /// Resolve a GitHub login to its immutable numeric id. Used when an admin
     /// invites a person by login.
@@ -231,6 +247,51 @@ impl GithubAuth for RealGithubAuth {
         })
     }
 
+    async fn fetch_verified_email(
+        &self,
+        token: &str,
+    ) -> Result<Option<VerifiedGithubEmail>, ManagerError> {
+        for page in 1..=100 {
+            let resp = tokio::time::timeout(
+                self.timeout,
+                self.client
+                    .get(format!("{}/user/emails", self.api_base))
+                    .query(&[("per_page", 100), ("page", page)])
+                    .bearer_auth(token)
+                    .header("Accept", "application/vnd.github+json")
+                    .send(),
+            )
+            .await
+            .map_err(|_| ManagerError::Service(anyhow::anyhow!("github email fetch timed out")))?
+            .map_err(|_| ManagerError::Service(anyhow::anyhow!("github email fetch failed")))?;
+            if matches!(
+                resp.status(),
+                reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::UNAUTHORIZED
+            ) {
+                return Ok(None);
+            }
+            if !resp.status().is_success() {
+                return Err(ManagerError::Service(anyhow::anyhow!(
+                    "github email lookup failed"
+                )));
+            }
+            let emails: Vec<GithubEmailResponse> = resp
+                .json()
+                .await
+                .map_err(|_| ManagerError::Service(anyhow::anyhow!("invalid email response")))?;
+            let full_page = emails.len() == 100;
+            if let Some(contact) = verified_primary_email(emails) {
+                return Ok(Some(contact));
+            }
+            if !full_page {
+                return Ok(None);
+            }
+        }
+        Err(ManagerError::Service(anyhow::anyhow!(
+            "github email list too large"
+        )))
+    }
+
     async fn exchange_code_with_redirect(
         &self,
         code: &str,
@@ -335,6 +396,20 @@ struct GithubUserResponse {
     name: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct GithubEmailResponse {
+    email: String,
+    primary: bool,
+    verified: bool,
+}
+
+fn verified_primary_email(emails: Vec<GithubEmailResponse>) -> Option<VerifiedGithubEmail> {
+    emails
+        .into_iter()
+        .find(|item| item.primary && item.verified && !item.email.trim().is_empty())
+        .map(|item| VerifiedGithubEmail { email: item.email })
+}
+
 fn urlencode(s: &str) -> String {
     use url::form_urlencoded::byte_serialize;
     byte_serialize(s.as_bytes()).collect()
@@ -349,6 +424,28 @@ impl std::fmt::Debug for UserToken {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_verified_primary_email_is_accepted() {
+        let email = |address: &str, primary, verified| GithubEmailResponse {
+            email: address.into(),
+            primary,
+            verified,
+        };
+        assert_eq!(
+            verified_primary_email(vec![
+                email("secondary@example.test", false, true),
+                email("primary@example.test", true, false),
+            ]),
+            None
+        );
+        assert_eq!(
+            verified_primary_email(vec![email("primary@example.test", true, true)]),
+            Some(VerifiedGithubEmail {
+                email: "primary@example.test".into()
+            })
+        );
+    }
 
     #[test]
     fn authorize_url_uses_s256_and_state() {

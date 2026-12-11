@@ -20,9 +20,11 @@ pub mod coder_hooks;
 pub mod coder_identity;
 pub mod connections;
 pub mod device;
+pub mod email_contact;
 pub mod health;
 pub mod invitations;
 pub mod local_github;
+pub mod notifications;
 pub mod operations;
 pub mod organizations;
 pub mod platform;
@@ -221,6 +223,39 @@ pub(crate) fn api_v1_routes() -> Vec<ApiRoute> {
             success: 200,
             description: None,
             router: get(auth::me),
+        },
+        ApiRoute {
+            methods: &["GET", "DELETE"],
+            path: "/me/email",
+            tag: "notifications",
+            summary: "Get or remove the signed-in user's verified email",
+            auth: Auth::Bearer,
+            is_json: true,
+            success: 200,
+            description: Some("The address comes from GitHub's verified primary email during login. DELETE opts out and clears the address."),
+            router: get(email_contact::get).delete(email_contact::remove),
+        },
+        ApiRoute {
+            methods: &["POST"],
+            path: "/me/email/enable",
+            tag: "notifications",
+            summary: "Re-enable GitHub email sync for the signed-in user",
+            auth: Auth::Bearer,
+            is_json: true,
+            success: 204,
+            description: Some("After enabling, sign in again to refresh the provider-verified address."),
+            router: post(email_contact::enable),
+        },
+        ApiRoute {
+            methods: &["GET", "PATCH"],
+            path: "/organizations/{org}/tenants/{tenant}/notifications",
+            tag: "notifications",
+            summary: "Get or update tenant notification settings",
+            auth: Auth::Bearer,
+            is_json: true,
+            success: 200,
+            description: Some("Active organization admins can select Autopilot or Hands-on and an eligible primary recipient. Omit primary_user_id to use the organization owner. The recipient is checked again at dispatch."),
+            router: get(notifications::get).patch(notifications::update),
         },
         ApiRoute {
             methods: &["GET"],

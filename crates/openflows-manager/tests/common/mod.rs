@@ -341,6 +341,8 @@ pub struct FixtureGithubAuth {
     pub callback_user: FixtureUser,
     /// Exchange failures to inject (e.g. wrong verifier).
     pub fail_exchange: std::sync::atomic::AtomicBool,
+    /// Provider-verified primary email returned during login, when present.
+    pub verified_email: std::sync::Mutex<Option<String>>,
 }
 
 #[allow(dead_code)]
@@ -380,6 +382,7 @@ impl FixtureGithubAuth {
             users_by_login,
             callback_user,
             fail_exchange: std::sync::atomic::AtomicBool::new(false),
+            verified_email: std::sync::Mutex::new(None),
         }
     }
 }
@@ -421,6 +424,18 @@ impl openflows_manager::auth::github::GithubAuth for FixtureGithubAuth {
             login: self.callback_user.login.clone(),
             display_name: Some(self.callback_user.display_name.clone()),
         })
+    }
+
+    async fn fetch_verified_email(
+        &self,
+        _token: &str,
+    ) -> Result<Option<openflows_manager::auth::github::VerifiedGithubEmail>, ManagerError> {
+        Ok(self
+            .verified_email
+            .lock()
+            .unwrap()
+            .clone()
+            .map(|email| openflows_manager::auth::github::VerifiedGithubEmail { email }))
     }
 
     async fn resolve_login(
