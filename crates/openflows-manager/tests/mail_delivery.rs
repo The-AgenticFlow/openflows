@@ -2,17 +2,17 @@ mod common;
 
 use async_trait::async_trait;
 use common::{
-    TestDb, insert_connection, insert_organization_with_owner, insert_repository,
-    insert_running_tenant, insert_user,
+    insert_connection, insert_organization_with_owner, insert_repository, insert_running_tenant,
+    insert_user, TestDb,
 };
 use openflows_manager::{
-    human_actions::{CurrentAction, ObservedFact, reconcile},
+    human_actions::{reconcile, CurrentAction, ObservedFact},
     id::{OrganizationId, TenantId},
     mail::{MailTransport, MailWorker, RenderedEmail, SendFailure},
 };
 use std::sync::{
-    Arc,
     atomic::{AtomicUsize, Ordering},
+    Arc,
 };
 use uuid::Uuid;
 

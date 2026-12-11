@@ -169,113 +169,8 @@ pub const DEFAULT_CODER_VERSION_BASELINE: &str = "v2.37.3";
 pub const DEFAULT_PROVISIONER_BACKEND: &str = "docker";
 pub const REDIS_ADMIN_URL_ENV: &str = "OPENFLOWS_REDIS_ADMIN_URL";
 pub const RUNTIME_REDIS_URL_ENV: &str = "OPENFLOWS_RUNTIME_REDIS_URL";
-pub const MAIL_TRANSPORT_ENV: &str = "OPENFLOWS_MAIL_TRANSPORT";
-pub const MAIL_HOST_ENV: &str = "OPENFLOWS_MAIL_HOST";
-pub const MAIL_PORT_ENV: &str = "OPENFLOWS_MAIL_PORT";
-pub const MAIL_USERNAME_ENV: &str = "OPENFLOWS_MAIL_USERNAME";
-pub const MAIL_CREDENTIALS_REF_ENV: &str = "OPENFLOWS_MAIL_CREDENTIALS_REF";
-pub const MAIL_FROM_ENV: &str = "OPENFLOWS_MAIL_FROM";
-pub const MAIL_CAPTURE_DIR_ENV: &str = "OPENFLOWS_MAIL_CAPTURE_DIR";
-pub const MAIL_TIMEOUT_SECS_ENV: &str = "OPENFLOWS_MAIL_TIMEOUT_SECS";
-pub const MAIL_RATE_PER_MINUTE_ENV: &str = "OPENFLOWS_MAIL_RATE_PER_MINUTE";
-
-/// Outbound mail configuration. SMTP credentials are resolved through the
-/// Manager secret provider; capture mode writes RFC 822 messages locally.
-#[derive(Debug, Clone)]
-pub struct MailConfig {
-    pub transport: String,
-    pub host: Option<String>,
-    pub port: u16,
-    pub username: Option<String>,
-    pub credentials_ref: Option<String>,
-    pub from: Option<String>,
-    pub capture_dir: String,
-    pub timeout_secs: u64,
-    pub rate_per_minute: u32,
-}
-
-impl MailConfig {
-    fn from_env(hosted: bool) -> Result<Self, String> {
-        let value = |key: &str| std::env::var(key).ok().filter(|v| !v.trim().is_empty());
-        let transport = value(MAIL_TRANSPORT_ENV)
-            .unwrap_or_else(|| if hosted { "smtp" } else { "capture" }.into());
-        if transport != "capture" && transport != "smtp" {
-            return Err(format!("{MAIL_TRANSPORT_ENV} must be 'capture' or 'smtp'"));
-        }
-        let host = value(MAIL_HOST_ENV);
-        let credentials_ref = value(MAIL_CREDENTIALS_REF_ENV);
-        let from = value(MAIL_FROM_ENV);
-        if transport == "smtp" {
-            if host.as_deref().is_none_or(str::is_empty) {
-                return Err(format!("{MAIL_HOST_ENV} is required for SMTP"));
-            }
-            if from.as_deref().is_none_or(str::is_empty) {
-                return Err(format!("{MAIL_FROM_ENV} is required for SMTP"));
-            }
-            if hosted && credentials_ref.is_none() {
-                return Err(format!("hosted SMTP requires {MAIL_CREDENTIALS_REF_ENV}"));
-            }
-            if credentials_ref.is_some() != value(MAIL_USERNAME_ENV).is_some() {
-                return Err(format!(
-                    "{MAIL_USERNAME_ENV} and {MAIL_CREDENTIALS_REF_ENV} must be configured together"
-                ));
-            }
-        } else if hosted {
-            return Err(format!("hosted mode requires {MAIL_TRANSPORT_ENV}=smtp"));
-        }
-        let port = value(MAIL_PORT_ENV)
-            .map(|v| {
-                v.parse::<u16>()
-                    .map_err(|_| format!("{MAIL_PORT_ENV} must be a valid TCP port"))
-            })
-            .transpose()?
-            .unwrap_or(587);
-        let timeout_secs = value(MAIL_TIMEOUT_SECS_ENV)
-            .map(|v| {
-                v.parse::<u64>()
-                    .map_err(|_| format!("{MAIL_TIMEOUT_SECS_ENV} must be a positive integer"))
-            })
-            .transpose()?
-            .unwrap_or(15);
-        let rate_per_minute = value(MAIL_RATE_PER_MINUTE_ENV)
-            .map(|v| {
-                v.parse::<u32>()
-                    .map_err(|_| format!("{MAIL_RATE_PER_MINUTE_ENV} must be a positive integer"))
-            })
-            .transpose()?
-            .unwrap_or(30);
-        if port == 0 || timeout_secs == 0 || rate_per_minute == 0 {
-            return Err("mail port, timeout, and rate limit must be positive".into());
-        }
-        if timeout_secs > 120 {
-            return Err(format!(
-                "{MAIL_TIMEOUT_SECS_ENV} must not exceed 120 seconds"
-            ));
-        }
-        if rate_per_minute > 60 {
-            return Err(format!(
-                "{MAIL_RATE_PER_MINUTE_ENV} must not exceed 60 per minute"
-            ));
-        }
-        if let Some(address) = &from {
-            address
-                .parse::<lettre::message::Mailbox>()
-                .map_err(|_| format!("{MAIL_FROM_ENV} must be a valid email mailbox"))?;
-        }
-        Ok(Self {
-            transport,
-            host,
-            port,
-            username: value(MAIL_USERNAME_ENV),
-            credentials_ref,
-            from,
-            capture_dir: value(MAIL_CAPTURE_DIR_ENV)
-                .unwrap_or_else(|| ".openflows/mail-capture".into()),
-            timeout_secs,
-            rate_per_minute,
-        })
-    }
-}
+mod mail;
+pub use mail::*;
 
 // ---------------------------------------------------------------------------
 // Template release source configuration.
@@ -1037,56 +932,8 @@ fn http_addr_from_env() -> String {
 
 /// Build a local/test [`ManagerConfig`] without touching the environment. Used
 /// by `AppState` constructors and unit tests that assemble a Manager directly.
-pub fn local_test_config() -> ManagerConfig {
-    ManagerConfig {
-        mode: Mode::Local,
-        connected_local_enabled: false,
-        database_url: None,
-        secret_provider: DEFAULT_SECRET_PROVIDER.to_string(),
-        http_addr: "127.0.0.1:3002".to_string(),
-        auth: AuthConfig {
-            client_id: String::new(),
-            public_url: "http://127.0.0.1:3002".to_string(),
-            github_api_base: "https://api.github.com".to_string(),
-            cookie_secure: false,
-            allow_loopback: true,
-            master_key: Some(dev_master_key()),
-        },
-        github_client_secret_ref: None,
-        crypto_master_key_ref: None,
-        coder_url: None,
-        coder_operator_token_ref: None,
-        coder_hook_secret_ref: None,
-        coder_version_baseline: DEFAULT_CODER_VERSION_BASELINE.to_string(),
-        provisioner_backend: DEFAULT_PROVISIONER_BACKEND.to_string(),
-        redis_admin_url: None,
-        runtime_redis_url: None,
-        github_app: GithubAppConfig {
-            app_id: None,
-            app_slug: None,
-            private_key_ref: None,
-            webhook_secret_ref: None,
-            webhook_body_limit: DEFAULT_WEBHOOK_BODY_LIMIT,
-        },
-        release_source: ReleaseSourceConfig::Local,
-        tenant_limits: TenantLimits {
-            max_tenants_per_org: DEFAULT_TENANT_MAX_PER_ORG,
-            max_workers_per_tenant: DEFAULT_TENANT_MAX_WORKERS,
-            max_concurrent_provisioning_ops: DEFAULT_TENANT_MAX_PROVISIONING_OPS,
-        },
-        mail: MailConfig {
-            transport: "capture".into(),
-            host: None,
-            port: 587,
-            username: None,
-            credentials_ref: None,
-            from: None,
-            capture_dir: ".openflows/mail-capture".into(),
-            timeout_secs: 15,
-            rate_per_minute: 30,
-        },
-    }
-}
+mod local_test;
+pub use local_test::local_test_config;
 
 #[cfg(test)]
 mod tests {

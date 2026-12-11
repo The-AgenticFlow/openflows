@@ -6,9 +6,9 @@
 use crate::{config::MailConfig, error::ManagerError};
 use async_trait::async_trait;
 use lettre::{
-    AsyncSmtpTransport, AsyncTransport, Tokio1Executor,
     message::{Mailbox, Message, MultiPart, SinglePart},
     transport::smtp::authentication::Credentials,
+    AsyncSmtpTransport, AsyncTransport, Tokio1Executor,
 };
 use sqlx::PgPool;
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -186,6 +186,31 @@ pub struct MailWorker {
 }
 
 impl MailWorker {
+    pub async fn from_config(
+        pool: PgPool,
+        config: &MailConfig,
+        public_url: &str,
+        provider: &dyn crate::secrets::SecretProvider,
+    ) -> Result<Self, ManagerError> {
+        match config.transport.as_str() {
+            "capture" => Self::capture(pool, config, public_url),
+            "smtp" => {
+                let credentials = match &config.credentials_ref {
+                    Some(reference) => Some(
+                        String::from_utf8(provider.get(reference).await.map_err(|_| {
+                            ManagerError::Config("failed to resolve SMTP credentials".into())
+                        })?)
+                        .map_err(|_| {
+                            ManagerError::Config("SMTP credentials secret is not UTF-8".into())
+                        })?,
+                    ),
+                    None => None,
+                };
+                Self::smtp(pool, config, public_url, credentials)
+            }
+            _ => Err(ManagerError::Config("unsupported mail transport".into())),
+        }
+    }
     /// Construct a worker with an injected transport. Production constructors
     /// below choose SMTP or local capture; integrations can use a deterministic
     /// transport to exercise retries and terminal failures.
