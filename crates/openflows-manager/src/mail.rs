@@ -163,7 +163,7 @@ struct ClaimedDelivery {
 #[derive(Debug, Clone)]
 struct DeliveryContext {
     id: Uuid,
-    request_id: Uuid,
+    request_id: Option<Uuid>,
     recipient_email: String,
     organization_slug: String,
     ticket_id: String,
@@ -383,11 +383,32 @@ impl MailWorker {
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         claim: &ClaimedDelivery,
     ) -> Result<Option<DeliveryContext>, ManagerError> {
-        let row = sqlx::query_as::<_, (Uuid, Uuid, String, String, String, String, String, String, i64, i64, Option<String>, Option<i64>, String)>(
-            "SELECT d.id,d.request_id,c.email,o.slug,r.ticket_id,r.action_kind,
-                    r.artifact_key,r.phase,r.revision,r.review_round,r.tested_head,r.pr_number,d.kind
+        let row = sqlx::query_as::<
+            _,
+            (
+                Uuid,
+                Option<Uuid>,
+                String,
+                String,
+                String,
+                String,
+                String,
+                String,
+                i64,
+                i64,
+                Option<String>,
+                Option<i64>,
+                String,
+            ),
+        >(
+            "SELECT d.id,d.request_id,c.email,o.slug,COALESCE(r.ticket_id,e.ticket_id),
+                    COALESCE(r.action_kind,e.event_type),COALESCE(r.artifact_key,e.event_type),
+                    COALESCE(r.phase,e.phase),COALESCE(r.revision,e.revision),
+                    COALESCE(r.review_round,e.review_round),COALESCE(r.tested_head,e.tested_head),
+                    COALESCE(r.pr_number,e.pr_number),d.kind
              FROM human_notification_deliveries d
-             JOIN human_action_requests r ON r.id=d.request_id
+             LEFT JOIN human_action_requests r ON r.id=d.request_id
+             LEFT JOIN human_intervention_events e ON e.id=d.event_id
              JOIN organizations o ON o.id=d.organization_id AND o.status='ready'
              JOIN tenants t ON t.id=d.tenant_id AND t.organization_id=d.organization_id
                AND t.desired_state NOT IN ('deleting','deleted')
@@ -397,7 +418,7 @@ impl MailWorker {
              JOIN user_email_contacts c ON c.user_id=u.id
              LEFT JOIN tenant_notification_settings s ON s.tenant_id=d.tenant_id
              WHERE d.id=$1 AND d.status='pending' AND d.lease_token=$2
-               AND r.status='pending'
+               AND (r.status='pending' OR e.status='pending')
                AND d.recipient_user_id=COALESCE(s.primary_user_id,
                  (SELECT m2.user_id FROM memberships m2
                   JOIN users u2 ON u2.id=m2.user_id AND u2.status='active'
@@ -480,6 +501,14 @@ impl MailWorker {
         if changed == 1 {
             self.record_attempt(tx, claim, "delivered", Some(provider_id), "")
                 .await?;
+            sqlx::query(
+                "UPDATE human_intervention_events SET status='delivered'
+                WHERE id=(SELECT event_id FROM human_notification_deliveries WHERE id=$1)
+                  AND status='pending'",
+            )
+            .bind(claim.id)
+            .execute(&mut **tx)
+            .await?;
         }
         Ok(())
     }
@@ -583,11 +612,21 @@ fn render(context: &DeliveryContext, public_url: &str) -> RenderedEmail {
             "Review the request and respond in OpenFlows.",
         ),
     };
-    let action_url = action_url(public_url, &context.organization_slug, context.request_id);
+    let action_url = match context.request_id {
+        Some(request_id) => action_url(public_url, &context.organization_slug, request_id),
+        None => public_url.trim_end_matches('/').to_owned(),
+    };
     let artifact_label = if context.artifact_key.is_empty() {
         "No artifact is attached to this request."
+    } else if context.request_id.is_none() {
+        "Sign in to OpenFlows to inspect the current work."
     } else {
         "The associated artifact is available from the authenticated action page."
+    };
+    let (link_label, footer) = if context.request_id.is_some() {
+        ("Open the authenticated action page", "This request is valid only while it remains current; it expires when resolved, superseded, or closed. The page shows its current status. The email link does not approve the request, and email replies are not processed.")
+    } else {
+        ("Open OpenFlows", "This milestone reports a committed lifecycle transition. Email replies are not processed.")
     };
     let subject = format!(
         "OpenFlows: {headline} — {}",
@@ -601,7 +640,7 @@ fn render(context: &DeliveryContext, public_url: &str) -> RenderedEmail {
         80,
     );
     let text = format!(
-        "{headline}\n\nTicket: {}\nPhase: {}\nAction: {}\nRevision: {} · review round: {}\nTested head: {}\nPull request: {}\n\n{action}\n{artifact_label}\n\nOpen the authenticated action page: {action_url}\n\nThis request is valid only while it remains current; it expires when resolved, superseded, or closed. The page shows its current status. The email link does not approve the request, and email replies are not processed.\n",
+        "{headline}\n\nTicket: {}\nPhase: {}\nAction: {}\nRevision: {} · review round: {}\nTested head: {}\nPull request: {}\n\n{action}\n{artifact_label}\n\n{link_label}: {action_url}\n\n{footer}\n",
         ticket,
         phase,
         action_kind,
@@ -614,7 +653,7 @@ fn render(context: &DeliveryContext, public_url: &str) -> RenderedEmail {
             .unwrap_or_else(|| "not applicable".into()),
     );
     let html = format!(
-        "<!doctype html><html><body><h1>{}</h1><p>Ticket: <strong>{}</strong></p><p>Phase: {}</p><p>Action: {}</p><p>Revision: {} · review round: {}</p><p>Tested head: {}</p><p>Pull request: {}</p><p>{}</p><p>{}</p><p><a href=\"{}\">Open the authenticated action page and view its artifact</a></p><p>This request is valid only while current. It expires when resolved, superseded, or closed. The page shows its current status. The link does not approve the request; email replies are not processed.</p></body></html>",
+        "<!doctype html><html><body><h1>{}</h1><p>Ticket: <strong>{}</strong></p><p>Phase: {}</p><p>Action: {}</p><p>Revision: {} · review round: {}</p><p>Tested head: {}</p><p>Pull request: {}</p><p>{}</p><p>{}</p><p><a href=\"{}\">{}</a></p><p>{}</p></body></html>",
         escape_html(headline),
         escape_html(&ticket),
         escape_html(&phase),
@@ -629,6 +668,8 @@ fn render(context: &DeliveryContext, public_url: &str) -> RenderedEmail {
         escape_html(action),
         escape_html(artifact_label),
         escape_html(&action_url),
+        escape_html(link_label),
+        escape_html(footer),
     );
     RenderedEmail {
         to: context.recipient_email.clone(),
@@ -712,7 +753,7 @@ mod tests {
     fn html_escapes_untrusted_action_details_and_links_are_not_tokens() {
         let context = DeliveryContext {
             id: Uuid::nil(),
-            request_id: Uuid::new_v4(),
+            request_id: Some(Uuid::new_v4()),
             recipient_email: "user@example.test".into(),
             organization_slug: "example-org".into(),
             ticket_id: "<script>alert(1)</script>".into(),
@@ -726,8 +767,12 @@ mod tests {
             kind: "required_action".into(),
         };
         let email = render(&context, "https://manager.example.test");
-        assert!(email.html.contains(&context.request_id.to_string()));
-        assert!(email.text.contains(&context.request_id.to_string()));
+        assert!(email
+            .html
+            .contains(&context.request_id.unwrap().to_string()));
+        assert!(email
+            .text
+            .contains(&context.request_id.unwrap().to_string()));
         assert!(!email.html.contains(&format!("/actions/{}", context.id)));
         assert!(email.html.contains("&lt;script&gt;"));
         assert!(!email.html.contains("<script>"));
@@ -735,5 +780,29 @@ mod tests {
         assert!(email.html.contains("/o/example-org/actions/"));
         assert!(!email.text.to_lowercase().contains("bearer "));
         assert_eq!(email.message_id, format!("<{}@openflows>", context.id));
+    }
+
+    #[test]
+    fn milestone_email_is_informational() {
+        let context = DeliveryContext {
+            id: Uuid::nil(),
+            request_id: None,
+            recipient_email: "user@example.test".into(),
+            organization_slug: "example-org".into(),
+            ticket_id: "ticket-1".into(),
+            action_kind: "done".into(),
+            artifact_key: "done".into(),
+            phase: "done".into(),
+            revision: 2,
+            review_round: 3,
+            tested_head: Some("abc".into()),
+            pr_number: Some(42),
+            kind: "completion_summary".into(),
+        };
+        let email = render(&context, "https://manager.example.test");
+        assert!(email.subject.contains("Work is complete"));
+        assert!(email.text.contains("committed lifecycle transition"));
+        assert!(!email.text.contains("expires when resolved"));
+        assert!(email.html.contains("https://manager.example.test"));
     }
 }

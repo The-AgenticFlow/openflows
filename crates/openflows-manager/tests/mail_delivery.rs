@@ -88,6 +88,7 @@ async fn pending_delivery(db: &TestDb, suffix: &str) -> (Uuid, Uuid) {
             tested_head: Some("abc".into()),
             pr_number: Some(42),
         }),
+        terminal: false,
     };
     reconcile(pool, &fact).await.unwrap();
     let delivery: Uuid =

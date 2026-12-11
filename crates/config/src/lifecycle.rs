@@ -78,6 +78,18 @@ pub struct TransitionRecord {
     pub to: Phase,
     pub ts: u64,
     pub detail: String,
+    #[serde(default)]
+    pub event_kind: String,
+    #[serde(default)]
+    pub revision: u64,
+    #[serde(default)]
+    pub review_round: u64,
+    #[serde(default)]
+    pub head: Option<String>,
+    #[serde(default)]
+    pub pr_number: Option<u64>,
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 #[derive(Debug, Clone)]
 pub enum Event {
@@ -194,6 +206,35 @@ impl Lifecycle {
             Event::Block { reason } => format!("blocked: {reason}"),
             Event::Plan { .. } => format!("plan revision {} uploaded", self.revision + 1),
             _ => format!("{event:?}"),
+        };
+        let event_kind = match &event {
+            Event::Move { .. } => "move",
+            Event::Block { .. } => "block",
+            Event::Plan { .. } => "plan",
+            Event::Decide { .. } => "decide",
+            Event::Verified { .. } => "verified",
+            Event::Pr { .. } => "pr",
+            Event::BeginMerge { .. } => "begin_merge",
+            Event::CancelMerge => "cancel_merge",
+            Event::ReviewDelivered { .. } => "review_delivered",
+            Event::ReconcileMerged { .. } => "reconcile_merged",
+            Event::Merged { .. } => "merged",
+        };
+        let artifact_head = match &event {
+            Event::Move { head, .. } | Event::Decide { head, .. } => head.clone(),
+            Event::Verified { head, .. }
+            | Event::BeginMerge { head }
+            | Event::Merged { head, .. } => Some(head.clone()),
+            _ => self.head.clone(),
+        };
+        let reason = match &event {
+            Event::Block { reason } => Some(reason.clone()),
+            Event::Decide {
+                approved: false,
+                report,
+                ..
+            } => Some(report.clone()),
+            _ => None,
         };
         let mut next = self.clone();
         match event {
@@ -463,6 +504,12 @@ impl Lifecycle {
             to: next.phase,
             ts,
             detail,
+            event_kind: event_kind.into(),
+            revision: next.revision,
+            review_round: next.review_round,
+            head: artifact_head,
+            pr_number: next.pr_number,
+            reason,
         });
         next.role = actor;
         next.ts = ts;
@@ -547,6 +594,30 @@ mod tests {
         assert!(next.plan_decision.as_ref().unwrap().approved);
         assert_eq!(next.feedback.as_deref(), Some(report));
         assert!(next.verified_head.is_none());
+        let transition = next.history.last().unwrap();
+        assert_eq!(transition.event_kind, "decide");
+        assert_eq!(transition.head.as_deref(), Some("candidate"));
+        assert_eq!(transition.reason.as_deref(), Some(report));
+    }
+
+    #[test]
+    fn external_blocker_keeps_the_question_in_state_and_history() {
+        let state = building();
+        let blocked = state
+            .apply(
+                "forge",
+                Event::Block {
+                    reason: "Which credential can access the registry?".into(),
+                },
+                1,
+            )
+            .unwrap();
+        assert_eq!(blocked.phase, Phase::Blocked);
+        assert_eq!(
+            blocked.feedback.as_deref(),
+            Some("Which credential can access the registry?")
+        );
+        assert_eq!(blocked.history.last().unwrap().reason, blocked.feedback);
     }
 
     #[test]

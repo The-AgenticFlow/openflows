@@ -770,6 +770,17 @@ pub(crate) fn api_v1_routes() -> Vec<ApiRoute> {
         },
         ApiRoute {
             methods: &["POST"],
+            path: "/runtime/human-actions/reconcile",
+            tag: "runtime",
+            summary: "Reconcile a committed lifecycle action",
+            auth: Auth::Bearer,
+            is_json: true,
+            success: 200,
+            description: Some("Authenticated by the tenant Nexus runtime credential."),
+            router: post(runtime::reconcile_human_action),
+        },
+        ApiRoute {
+            methods: &["POST"],
             path: "/runtime/workspaces",
             tag: "runtime",
             summary: "Request a worker workspace",

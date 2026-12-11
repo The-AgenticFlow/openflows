@@ -3039,6 +3039,7 @@ impl VesselNode {
                         .unwrap_or_else(|| String::from("vessel")),
                     reason: reason.to_string(),
                     attempts,
+                    kind: Some("vessel_blocker".into()),
                 };
                 break;
             }

@@ -38,6 +38,7 @@ async fn fixture(db: &TestDb) -> ObservedFact {
             tested_head: Some("abc".into()),
             pr_number: Some(42),
         }),
+        terminal: false,
     }
 }
 
@@ -99,4 +100,40 @@ async fn older_fact_cannot_reopen_cleared_action() {
     .await
     .unwrap();
     assert_eq!(cursor, 11);
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL"]
+async fn completion_clears_other_sources_and_rejects_late_escalation() {
+    let db = TestDb::new().await.unwrap();
+    db.migrate().await.unwrap();
+    let lifecycle = fixture(&db).await;
+    reconcile(db.pool(), &lifecycle).await.unwrap();
+
+    let mut escalation = lifecycle.clone();
+    escalation.source = "controller_escalation".into();
+    escalation.source_version = 1;
+    escalation.source_key = "recovery-1".into();
+    escalation.action.as_mut().unwrap().action_kind = "recover_worker".into();
+    escalation.action.as_mut().unwrap().event_key = "intervention:v1:recovery-1".into();
+    reconcile(db.pool(), &escalation).await.unwrap();
+
+    let mut done = lifecycle;
+    done.source_version += 1;
+    done.source_key = "done".into();
+    done.action = None;
+    done.terminal = true;
+    reconcile(db.pool(), &done).await.unwrap();
+    assert_eq!(
+        reconcile(db.pool(), &escalation).await.unwrap(),
+        ReconcileResult::Stale
+    );
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM human_action_requests WHERE tenant_id=$1 AND status='pending'",
+    )
+    .bind(done.tenant_id.0)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(pending, 0);
 }

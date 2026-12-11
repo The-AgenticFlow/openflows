@@ -409,6 +409,7 @@ mod tests {
                     worker_id: "forge-1".into(),
                     reason: "blocked".into(),
                     attempts: 3,
+                    kind: None,
                 },
                 issue_url: None,
                 attempts: 3,
