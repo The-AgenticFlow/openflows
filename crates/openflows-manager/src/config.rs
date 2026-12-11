@@ -169,6 +169,113 @@ pub const DEFAULT_CODER_VERSION_BASELINE: &str = "v2.37.3";
 pub const DEFAULT_PROVISIONER_BACKEND: &str = "docker";
 pub const REDIS_ADMIN_URL_ENV: &str = "OPENFLOWS_REDIS_ADMIN_URL";
 pub const RUNTIME_REDIS_URL_ENV: &str = "OPENFLOWS_RUNTIME_REDIS_URL";
+pub const MAIL_TRANSPORT_ENV: &str = "OPENFLOWS_MAIL_TRANSPORT";
+pub const MAIL_HOST_ENV: &str = "OPENFLOWS_MAIL_HOST";
+pub const MAIL_PORT_ENV: &str = "OPENFLOWS_MAIL_PORT";
+pub const MAIL_USERNAME_ENV: &str = "OPENFLOWS_MAIL_USERNAME";
+pub const MAIL_CREDENTIALS_REF_ENV: &str = "OPENFLOWS_MAIL_CREDENTIALS_REF";
+pub const MAIL_FROM_ENV: &str = "OPENFLOWS_MAIL_FROM";
+pub const MAIL_CAPTURE_DIR_ENV: &str = "OPENFLOWS_MAIL_CAPTURE_DIR";
+pub const MAIL_TIMEOUT_SECS_ENV: &str = "OPENFLOWS_MAIL_TIMEOUT_SECS";
+pub const MAIL_RATE_PER_MINUTE_ENV: &str = "OPENFLOWS_MAIL_RATE_PER_MINUTE";
+
+/// Outbound mail configuration. SMTP credentials are resolved through the
+/// Manager secret provider; capture mode writes RFC 822 messages locally.
+#[derive(Debug, Clone)]
+pub struct MailConfig {
+    pub transport: String,
+    pub host: Option<String>,
+    pub port: u16,
+    pub username: Option<String>,
+    pub credentials_ref: Option<String>,
+    pub from: Option<String>,
+    pub capture_dir: String,
+    pub timeout_secs: u64,
+    pub rate_per_minute: u32,
+}
+
+impl MailConfig {
+    fn from_env(hosted: bool) -> Result<Self, String> {
+        let value = |key: &str| std::env::var(key).ok().filter(|v| !v.trim().is_empty());
+        let transport = value(MAIL_TRANSPORT_ENV)
+            .unwrap_or_else(|| if hosted { "smtp" } else { "capture" }.into());
+        if transport != "capture" && transport != "smtp" {
+            return Err(format!("{MAIL_TRANSPORT_ENV} must be 'capture' or 'smtp'"));
+        }
+        let host = value(MAIL_HOST_ENV);
+        let credentials_ref = value(MAIL_CREDENTIALS_REF_ENV);
+        let from = value(MAIL_FROM_ENV);
+        if transport == "smtp" {
+            if host.as_deref().is_none_or(str::is_empty) {
+                return Err(format!("{MAIL_HOST_ENV} is required for SMTP"));
+            }
+            if from.as_deref().is_none_or(str::is_empty) {
+                return Err(format!("{MAIL_FROM_ENV} is required for SMTP"));
+            }
+            if hosted && credentials_ref.is_none() {
+                return Err(format!("hosted SMTP requires {MAIL_CREDENTIALS_REF_ENV}"));
+            }
+            if credentials_ref.is_some() != value(MAIL_USERNAME_ENV).is_some() {
+                return Err(format!(
+                    "{MAIL_USERNAME_ENV} and {MAIL_CREDENTIALS_REF_ENV} must be configured together"
+                ));
+            }
+        } else if hosted {
+            return Err(format!("hosted mode requires {MAIL_TRANSPORT_ENV}=smtp"));
+        }
+        let port = value(MAIL_PORT_ENV)
+            .map(|v| {
+                v.parse::<u16>()
+                    .map_err(|_| format!("{MAIL_PORT_ENV} must be a valid TCP port"))
+            })
+            .transpose()?
+            .unwrap_or(587);
+        let timeout_secs = value(MAIL_TIMEOUT_SECS_ENV)
+            .map(|v| {
+                v.parse::<u64>()
+                    .map_err(|_| format!("{MAIL_TIMEOUT_SECS_ENV} must be a positive integer"))
+            })
+            .transpose()?
+            .unwrap_or(15);
+        let rate_per_minute = value(MAIL_RATE_PER_MINUTE_ENV)
+            .map(|v| {
+                v.parse::<u32>()
+                    .map_err(|_| format!("{MAIL_RATE_PER_MINUTE_ENV} must be a positive integer"))
+            })
+            .transpose()?
+            .unwrap_or(30);
+        if port == 0 || timeout_secs == 0 || rate_per_minute == 0 {
+            return Err("mail port, timeout, and rate limit must be positive".into());
+        }
+        if timeout_secs > 120 {
+            return Err(format!(
+                "{MAIL_TIMEOUT_SECS_ENV} must not exceed 120 seconds"
+            ));
+        }
+        if rate_per_minute > 60 {
+            return Err(format!(
+                "{MAIL_RATE_PER_MINUTE_ENV} must not exceed 60 per minute"
+            ));
+        }
+        if let Some(address) = &from {
+            address
+                .parse::<lettre::message::Mailbox>()
+                .map_err(|_| format!("{MAIL_FROM_ENV} must be a valid email mailbox"))?;
+        }
+        Ok(Self {
+            transport,
+            host,
+            port,
+            username: value(MAIL_USERNAME_ENV),
+            credentials_ref,
+            from,
+            capture_dir: value(MAIL_CAPTURE_DIR_ENV)
+                .unwrap_or_else(|| ".openflows/mail-capture".into()),
+            timeout_secs,
+            rate_per_minute,
+        })
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Template release source configuration.
@@ -376,7 +483,7 @@ impl HostedReleaseConfig {
                 _ => {
                     return Err(format!(
                         "{RELEASE_MAX_DOWNLOAD_BYTES_ENV} must be a positive byte count"
-                    ))
+                    ));
                 }
             },
         };
@@ -388,7 +495,7 @@ impl HostedReleaseConfig {
                 _ => {
                     return Err(format!(
                         "{RELEASE_TIMEOUT_SECS_ENV} must be a positive number of seconds"
-                    ))
+                    ));
                 }
             },
         };
@@ -762,6 +869,7 @@ pub struct ManagerConfig {
     pub release_source: ReleaseSourceConfig,
     /// Tenant runtime limits (minimal infrastructure safeguards).
     pub tenant_limits: TenantLimits,
+    pub mail: MailConfig,
 }
 
 impl ManagerConfig {
@@ -772,6 +880,7 @@ impl ManagerConfig {
     /// Manager must not silently fall back to local behavior.
     pub fn from_env() -> Result<Self, String> {
         let mode = Mode::parse(std::env::var(MODE_ENV).ok().as_deref())?;
+        let mail = MailConfig::from_env(mode == Mode::Hosted)?;
         let connected_local_enabled = parse_bool(CONNECTED_LOCAL_ENABLED_ENV, false)?;
 
         let database_url = std::env::var(DATABASE_URL_ENV)
@@ -894,6 +1003,7 @@ impl ManagerConfig {
                     runtime_redis_url: Some(runtime_redis_url),
                     release_source,
                     tenant_limits,
+                    mail,
                 })
             }
             Mode::Local => Ok(ManagerConfig {
@@ -915,6 +1025,7 @@ impl ManagerConfig {
                 runtime_redis_url,
                 release_source,
                 tenant_limits,
+                mail,
             }),
         }
     }
@@ -962,6 +1073,17 @@ pub fn local_test_config() -> ManagerConfig {
             max_tenants_per_org: DEFAULT_TENANT_MAX_PER_ORG,
             max_workers_per_tenant: DEFAULT_TENANT_MAX_WORKERS,
             max_concurrent_provisioning_ops: DEFAULT_TENANT_MAX_PROVISIONING_OPS,
+        },
+        mail: MailConfig {
+            transport: "capture".into(),
+            host: None,
+            port: 587,
+            username: None,
+            credentials_ref: None,
+            from: None,
+            capture_dir: ".openflows/mail-capture".into(),
+            timeout_secs: 15,
+            rate_per_minute: 30,
         },
     }
 }
@@ -1036,6 +1158,15 @@ mod tests {
         TENANT_MAX_PER_ORG_ENV,
         TENANT_MAX_WORKERS_ENV,
         TENANT_MAX_PROVISIONING_OPS_ENV,
+        MAIL_TRANSPORT_ENV,
+        MAIL_HOST_ENV,
+        MAIL_PORT_ENV,
+        MAIL_USERNAME_ENV,
+        MAIL_CREDENTIALS_REF_ENV,
+        MAIL_FROM_ENV,
+        MAIL_CAPTURE_DIR_ENV,
+        MAIL_TIMEOUT_SECS_ENV,
+        MAIL_RATE_PER_MINUTE_ENV,
     ];
 
     #[test]
@@ -1093,6 +1224,11 @@ mod tests {
         std::env::set_var(CODER_URL_ENV, "https://coder.example.com");
         std::env::set_var(CODER_OPERATOR_TOKEN_REF_ENV, "ref:coder-operator-token");
         std::env::set_var(PROVISIONER_BACKEND_ENV, "kubernetes");
+        std::env::set_var(MAIL_TRANSPORT_ENV, "smtp");
+        std::env::set_var(MAIL_HOST_ENV, "smtp.example.test");
+        std::env::set_var(MAIL_USERNAME_ENV, "openflows-mailer");
+        std::env::set_var(MAIL_CREDENTIALS_REF_ENV, "ref:mail-credentials");
+        std::env::set_var(MAIL_FROM_ENV, "OpenFlows <noreply@example.test>");
     }
 
     #[test]

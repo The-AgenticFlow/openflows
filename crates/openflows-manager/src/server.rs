@@ -87,6 +87,9 @@ pub struct ManagerServices {
     pub connections: crate::connections::ConnectionRepository,
     pub connections_service: crate::connections::ConnectionService,
     pub connection_worker: crate::connections::ConnectionWorker,
+    /// Durable human notification email delivery, configured when database
+    /// services are built from operator configuration.
+    pub mail_worker: Option<crate::mail::MailWorker>,
     pub webhooks: crate::connections::WebhookService,
     pub app_signer: std::sync::Arc<dyn crate::connections::AppSigner>,
     pub app_api: std::sync::Arc<dyn crate::connections::GithubAppApi>,
@@ -461,6 +464,7 @@ impl ManagerServices {
             connections,
             connections_service,
             connection_worker,
+            mail_worker: None,
             webhooks,
             app_signer,
             app_api,
@@ -562,6 +566,33 @@ impl ManagerServices {
             None => None,
         };
         services.secret_provider = provider.clone();
+        services.mail_worker = Some(match config.mail.transport.as_str() {
+            "capture" => crate::mail::MailWorker::capture(
+                services.db.pool().clone(),
+                &config.mail,
+                &config.auth.public_url,
+            )?,
+            "smtp" => {
+                let credentials = match &config.mail.credentials_ref {
+                    Some(reference) => Some(
+                        String::from_utf8(provider.get(reference).await.map_err(|_| {
+                            ManagerError::Config("failed to resolve SMTP credentials".into())
+                        })?)
+                        .map_err(|_| {
+                            ManagerError::Config("SMTP credentials secret is not UTF-8".into())
+                        })?,
+                    ),
+                    None => None,
+                };
+                crate::mail::MailWorker::smtp(
+                    services.db.pool().clone(),
+                    &config.mail,
+                    &config.auth.public_url,
+                    credentials,
+                )?
+            }
+            _ => return Err(ManagerError::Config("unsupported mail transport".into())),
+        });
         let redis_isolation: std::sync::Arc<dyn crate::runtime::redis::RedisIsolationBackend> =
             match &config.redis_admin_url {
                 Some(url) => std::sync::Arc::new(
@@ -1205,6 +1236,15 @@ pub async fn serve(
             None => std::future::pending().await,
         }
     };
+    let mail_worker = state
+        .services()
+        .and_then(|services| services.mail_worker.clone());
+    let mail_loop = async move {
+        match mail_worker {
+            Some(worker) => worker.run_forever().await,
+            None => std::future::pending().await,
+        }
+    };
     // Durable organization-provisioning worker (startup recovery resumes
     // unfinished org.provision operations). `None` in pure local/test mode.
     let org_provision = state
@@ -1265,6 +1305,7 @@ pub async fn serve(
     tokio::select! {
         result = async { server.await } => result?,
         result = connection_loop => result?,
+        result = mail_loop => result?,
         result = org_provision_loop => result?,
         result = promotion_loop => result?,
         result = provisioner_recovery_loop => result?,

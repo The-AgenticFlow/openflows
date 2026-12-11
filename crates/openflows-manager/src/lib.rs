@@ -12,6 +12,7 @@ pub mod hook_url;
 pub mod human_actions;
 pub mod id;
 pub mod idempotency;
+pub mod mail;
 pub mod metrics;
 pub mod openapi;
 pub mod operations;
