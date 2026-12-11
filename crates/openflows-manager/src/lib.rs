@@ -9,6 +9,7 @@ pub mod db;
 pub mod dto;
 pub mod error;
 pub mod hook_url;
+pub mod human_actions;
 pub mod id;
 pub mod idempotency;
 pub mod metrics;
