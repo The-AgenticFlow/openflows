@@ -163,6 +163,7 @@ struct ClaimedDelivery {
 #[derive(Debug, Clone)]
 struct DeliveryContext {
     id: Uuid,
+    request_id: Uuid,
     recipient_email: String,
     organization_slug: String,
     ticket_id: String,
@@ -258,6 +259,17 @@ impl MailWorker {
             .bind(0x4f46_4d41_494c_i64)
             .execute(&mut *tx)
             .await?;
+        // Expired leases count as attempts even if the process crashed after sending.
+        sqlx::query(
+            "UPDATE human_notification_deliveries SET status='failed',
+             error_code='MAIL_ATTEMPTS_EXHAUSTED',lease_owner=NULL,
+             lease_token=NULL,lease_expires_at=NULL
+             WHERE status='pending' AND attempts >= $1
+               AND (lease_expires_at IS NULL OR lease_expires_at < clock_timestamp())",
+        )
+        .bind(MAX_ATTEMPTS)
+        .execute(&mut *tx)
+        .await?;
         let recent_attempts: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM human_notification_attempts
              WHERE attempted_at >= clock_timestamp() - interval '1 minute'",
@@ -346,8 +358,8 @@ impl MailWorker {
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         claim: &ClaimedDelivery,
     ) -> Result<Option<DeliveryContext>, ManagerError> {
-        let row = sqlx::query_as::<_, (Uuid, String, String, String, String, String, String, i64, i64, Option<String>, Option<i64>, String)>(
-            "SELECT d.id,c.email,o.slug,r.ticket_id,r.action_kind,
+        let row = sqlx::query_as::<_, (Uuid, Uuid, String, String, String, String, String, String, i64, i64, Option<String>, Option<i64>, String)>(
+            "SELECT d.id,d.request_id,c.email,o.slug,r.ticket_id,r.action_kind,
                     r.artifact_key,r.phase,r.revision,r.review_round,r.tested_head,r.pr_number,d.kind
              FROM human_notification_deliveries d
              JOIN human_action_requests r ON r.id=d.request_id
@@ -377,6 +389,7 @@ impl MailWorker {
         Ok(row.map(
             |(
                 id,
+                request_id,
                 recipient_email,
                 organization_slug,
                 ticket_id,
@@ -390,6 +403,7 @@ impl MailWorker {
                 kind,
             )| DeliveryContext {
                 id,
+                request_id,
                 recipient_email,
                 organization_slug,
                 ticket_id,
@@ -544,7 +558,7 @@ fn render(context: &DeliveryContext, public_url: &str) -> RenderedEmail {
             "Review the request and respond in OpenFlows.",
         ),
     };
-    let action_url = action_url(public_url, &context.organization_slug, context.id);
+    let action_url = action_url(public_url, &context.organization_slug, context.request_id);
     let artifact_label = if context.artifact_key.is_empty() {
         "No artifact is attached to this request."
     } else {
@@ -673,6 +687,7 @@ mod tests {
     fn html_escapes_untrusted_action_details_and_links_are_not_tokens() {
         let context = DeliveryContext {
             id: Uuid::nil(),
+            request_id: Uuid::new_v4(),
             recipient_email: "user@example.test".into(),
             organization_slug: "example-org".into(),
             ticket_id: "<script>alert(1)</script>".into(),
@@ -686,6 +701,9 @@ mod tests {
             kind: "required_action".into(),
         };
         let email = render(&context, "https://manager.example.test");
+        assert!(email.html.contains(&context.request_id.to_string()));
+        assert!(email.text.contains(&context.request_id.to_string()));
+        assert!(!email.html.contains(&format!("/actions/{}", context.id)));
         assert!(email.html.contains("&lt;script&gt;"));
         assert!(!email.html.contains("<script>"));
         assert!(email.text.contains("expires when resolved"));

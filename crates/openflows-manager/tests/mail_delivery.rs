@@ -45,11 +45,19 @@ async fn pending_delivery(db: &TestDb, suffix: &str) -> (Uuid, Uuid) {
     let org = insert_organization_with_owner(pool, &format!("mail-{suffix}"), owner)
         .await
         .unwrap();
-    let connection = insert_connection(pool, org, 94001).await.unwrap();
-    insert_repository(pool, org, connection, 94002, "example/mail-delivery")
-        .await
-        .unwrap();
-    let tenant = insert_running_tenant(pool, org, connection, 94002, "mail-delivery")
+    let installation_id = 94001 + suffix.bytes().map(i64::from).sum::<i64>();
+    let repository_id = installation_id + 10000;
+    let connection = insert_connection(pool, org, installation_id).await.unwrap();
+    insert_repository(
+        pool,
+        org,
+        connection,
+        repository_id,
+        "example/mail-delivery",
+    )
+    .await
+    .unwrap();
+    let tenant = insert_running_tenant(pool, org, connection, repository_id, "mail-delivery")
         .await
         .unwrap();
     let subject = format!("mail-user-{suffix}");
@@ -82,16 +90,12 @@ async fn pending_delivery(db: &TestDb, suffix: &str) -> (Uuid, Uuid) {
         }),
     };
     reconcile(pool, &fact).await.unwrap();
-    let request: Uuid =
-        sqlx::query_scalar("SELECT id FROM human_action_requests WHERE tenant_id=$1")
+    let delivery: Uuid =
+        sqlx::query_scalar("SELECT id FROM human_notification_deliveries WHERE tenant_id=$1")
             .bind(tenant)
             .fetch_one(pool)
             .await
             .unwrap();
-    let delivery = Uuid::new_v4();
-    sqlx::query("INSERT INTO human_notification_deliveries (id,request_id,organization_id,tenant_id,event_key,recipient_user_id,kind,status) VALUES ($1,$2,$3,$4,$5,$6,'required_action','pending')")
-        .bind(delivery).bind(request).bind(org).bind(tenant).bind(format!("delivery-{suffix}"))
-        .bind(owner).execute(pool).await.unwrap();
     (delivery, owner)
 }
 
@@ -198,6 +202,36 @@ async fn transient_provider_failures_retry_with_the_same_delivery() {
             .await
             .unwrap();
     assert_eq!(terminal, ("failed".into(), 8));
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL"]
+async fn exhausted_expired_lease_is_terminal_without_another_send() {
+    let db = TestDb::new().await.unwrap();
+    db.migrate().await.unwrap();
+    let (delivery, _) = pending_delivery(&db, "expired-lease").await;
+    sqlx::query(
+        "UPDATE human_notification_deliveries SET attempts=8,
+         lease_token=$2,lease_expires_at=now()-interval '1 second' WHERE id=$1",
+    )
+    .bind(delivery)
+    .bind(Uuid::new_v4())
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let sends = Arc::new(AtomicUsize::new(0));
+    worker(&db, SendFailure::Transient, sends.clone())
+        .run_once()
+        .await
+        .unwrap();
+    let (status, attempts): (String, i32) =
+        sqlx::query_as("SELECT status,attempts FROM human_notification_deliveries WHERE id=$1")
+            .bind(delivery)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!((status.as_str(), attempts), ("failed", 8));
+    assert_eq!(sends.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
