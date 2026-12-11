@@ -8,6 +8,7 @@ impl NexusNode {
     ) -> Result<()> {
         if let Some(runtime) = &self.runtime_control {
             for ticket in tickets {
+                let result: Result<()> = async {
                 let lifecycle = store.lifecycle(&ticket.id).await?;
                 let source_key = format!("{:x}", Sha256::digest(serde_json::to_vec(&lifecycle)?));
                 let action = if !matches!(ticket.status, TicketStatus::AwaitingHuman { .. })
@@ -187,6 +188,11 @@ impl NexusNode {
                         "action": escalation,
                     }))
                     .await?;
+                Ok(())
+                }.await;
+                if let Err(error) = result {
+                    warn!(ticket_id = %ticket.id, %error, "Human intervention reconciliation failed; retrying on the next pass");
+                }
             }
         }
 

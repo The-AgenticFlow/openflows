@@ -9,6 +9,7 @@ use config::lifecycle::Phase;
 use openflows_manager::human_actions::{reconcile as reconcile_action, ObservedFact};
 use openflows_manager::id::{OrganizationId, TenantId};
 use openflows_manager::intervention_events::reconcile;
+use uuid::Uuid;
 
 #[tokio::test]
 #[ignore = "requires isolated PostgreSQL"]
@@ -26,6 +27,16 @@ async fn done_event_replays_without_duplicate_delivery_and_stale_pass_cannot_reo
     let tenant = insert_running_tenant(db.pool(), org, connection, 94002, "events")
         .await
         .unwrap();
+    let subject = format!("intervention-owner-{owner}");
+    sqlx::query("INSERT INTO identities (id,user_id,provider,subject) VALUES ($1,$2,'github',$3)")
+        .bind(Uuid::new_v4())
+        .bind(owner)
+        .bind(&subject)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO user_email_contacts (user_id,email,provider,provider_subject,verified_at) VALUES ($1,$2,'github',$3,now())")
+        .bind(owner).bind("owner@example.test").bind(&subject).execute(db.pool()).await.unwrap();
     let org = OrganizationId::from_uuid(org);
     let tenant = TenantId::from_uuid(tenant);
     let fact = ObservedFact {
@@ -70,7 +81,7 @@ async fn done_event_replays_without_duplicate_delivery_and_stale_pass_cannot_reo
             .fetch_one(db.pool())
             .await
             .unwrap();
-    assert!(deliveries <= 1);
+    assert_eq!(deliveries, 1);
     let mut old = event.clone();
     old.lifecycle_version = 1;
     reconcile(db.pool(), org, tenant, &old, 1).await.unwrap();

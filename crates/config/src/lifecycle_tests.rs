@@ -77,6 +77,50 @@ fn external_blocker_keeps_the_question_in_state_and_history() {
 }
 
 #[test]
+fn blocker_rejects_unauthorized_actor_and_out_of_phase_sentinel() {
+    let state = building();
+    for actor in ["vessel", "human", "sentinel"] {
+        assert!(state
+            .apply(
+                actor,
+                Event::Block {
+                    reason: "Need access".into()
+                },
+                1
+            )
+            .is_err());
+    }
+    assert_eq!(state.phase, Phase::Building);
+    assert!(state.feedback.is_none());
+}
+
+#[test]
+fn testing_verification_event_keeps_the_reviewed_round() {
+    let mut state = building();
+    run(
+        &mut state,
+        "forge",
+        Event::Move {
+            phase: Phase::Testing,
+            head: Some("candidate".into()),
+        },
+    );
+    run(
+        &mut state,
+        "sentinel",
+        Event::Verified {
+            head: "candidate".into(),
+            task: "test-task".into(),
+        },
+    );
+    let reviewed_round = state.review_round;
+    decide(&mut state, "sentinel", Phase::Testing, true);
+    assert_eq!(state.phase, Phase::Submit);
+    assert_eq!(state.history.last().unwrap().review_round, reviewed_round);
+    assert_eq!(state.test_decision.as_ref().unwrap().round, reviewed_round);
+}
+
+#[test]
 fn sentinel_can_block_testing_but_cannot_move_to_building() {
     let state = Lifecycle {
         phase: Phase::Testing,

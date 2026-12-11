@@ -236,6 +236,10 @@ impl Lifecycle {
             } => Some(report.clone()),
             _ => None,
         };
+        let event_review_round = match &event {
+            Event::Decide { round, .. } => *round,
+            _ => self.review_round,
+        };
         let mut next = self.clone();
         match event {
             Event::Plan { content } => {
@@ -327,6 +331,10 @@ impl Lifecycle {
                 next.phase = phase;
             }
             Event::Block { reason } => {
+                ensure!(
+                    actor == "forge" || (actor == "sentinel" && self.phase == Phase::Testing),
+                    "Actor cannot block lifecycle"
+                );
                 ensure!(
                     !reason.trim().is_empty(),
                     "Blocked lifecycle requires a reason"
@@ -506,7 +514,11 @@ impl Lifecycle {
             detail,
             event_kind: event_kind.into(),
             revision: next.revision,
-            review_round: next.review_round,
+            review_round: if event_kind == "decide" {
+                event_review_round
+            } else {
+                next.review_round
+            },
             head: artifact_head,
             pr_number: next.pr_number,
             reason,
