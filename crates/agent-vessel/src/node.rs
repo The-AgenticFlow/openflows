@@ -3044,7 +3044,6 @@ impl VesselNode {
                 break;
             }
         }
-
         store.set(KEY_TICKETS, json!(tickets)).await;
         self.notify_awaiting_human(
             store,
