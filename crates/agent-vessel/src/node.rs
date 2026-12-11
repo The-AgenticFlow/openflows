@@ -3039,11 +3039,11 @@ impl VesselNode {
                         .unwrap_or_else(|| String::from("vessel")),
                     reason: reason.to_string(),
                     attempts,
+                    kind: Some("vessel_blocker".into()),
                 };
                 break;
             }
         }
-
         store.set(KEY_TICKETS, json!(tickets)).await;
         self.notify_awaiting_human(
             store,

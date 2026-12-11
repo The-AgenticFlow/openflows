@@ -30,6 +30,7 @@ use tracing::{debug, error, info, warn};
 
 pub mod a2a;
 pub mod hooks;
+mod human_projection;
 mod pr_discovery;
 mod role_traits;
 pub(crate) use role_traits::RoleTraits;
@@ -4706,18 +4707,13 @@ Use `openflows-harness` for all coordination:
                     worker_id: worker_id.to_string(),
                     reason: reason.to_string(),
                     attempts,
+                    kind: Some("recovery_exhausted".to_string()),
                 };
                 break;
             }
         }
 
         store.set(KEY_TICKETS, json!(tickets)).await;
-        store
-            .set(
-                &full_ticket_key_flat(ticket_id, KEY_TICKET_STATUS),
-                json!("awaiting_human"),
-            )
-            .await;
 
         // Reset the recovery counter so a human-triggered retry starts fresh.
         self.reset_recovery_attempts(store, ticket_id).await;
@@ -5327,6 +5323,8 @@ impl Node for NexusNode {
         store.set(KEY_CI_READINESS, json!(ci_readiness)).await;
 
         let mut tickets: Vec<Ticket> = store.get_typed(KEY_TICKETS).await.unwrap_or_default();
+
+        self.reconcile_human_interventions(store, &tickets).await?;
 
         let resolved = auto_resolve_unrecognized_statuses(&mut tickets);
         if resolved > 0 {

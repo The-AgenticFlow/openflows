@@ -5,10 +5,11 @@
 
 use crate::error::ManagerError;
 use crate::id::{OrganizationId, TenantId};
+use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CurrentAction {
     pub event_key: String,
     pub action_kind: String,
@@ -32,6 +33,7 @@ pub struct ObservedFact {
     /// Stable identity of the source fact, including facts with no action.
     pub source_key: String,
     pub action: Option<CurrentAction>,
+    pub terminal: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,15 +67,21 @@ pub async fn reconcile(
     }
 
     let mut tx = pool.begin().await?;
-    let tenant_exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM tenants WHERE id=$1 AND organization_id=$2)",
-    )
-    .bind(fact.tenant_id.0)
-    .bind(fact.organization_id.0)
-    .fetch_one(&mut *tx)
-    .await?;
-    if !tenant_exists {
+    // Serialize lifecycle and escalation observations for this tenant so a
+    // late escalation cannot race a terminal lifecycle observation.
+    let tenant_exists: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM tenants WHERE id=$1 AND organization_id=$2 FOR UPDATE")
+            .bind(fact.tenant_id.0)
+            .bind(fact.organization_id.0)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if tenant_exists.is_none() {
         return Err(ManagerError::not_found("tenant"));
+    }
+    if fact.terminal && (fact.source != "lifecycle" || fact.action.is_some()) {
+        return Err(ManagerError::InvalidInput(
+            "invalid terminal lifecycle fact".into(),
+        ));
     }
 
     // The primary key serializes first-time and subsequent producers alike.
@@ -97,18 +105,69 @@ pub async fn reconcile(
     .bind(&fact.source)
     .fetch_one(&mut *tx)
     .await?;
+    if fact.source != "lifecycle" {
+        let terminal: bool = sqlx::query_scalar(
+            "SELECT COALESCE((SELECT terminal FROM human_action_cursors
+              WHERE tenant_id=$1 AND ticket_id=$2 AND source='lifecycle'),false)",
+        )
+        .bind(fact.tenant_id.0)
+        .bind(&fact.ticket_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if terminal {
+            return Ok(ReconcileResult::Stale);
+        }
+    }
     if !key.is_empty() && fact.source_version < version {
         return Ok(ReconcileResult::Stale);
     }
-    if !key.is_empty() && fact.source_version == version {
-        if key == fact.source_key {
-            return Ok(ReconcileResult::Unchanged);
-        }
+    if fact.terminal {
+        sqlx::query(
+            "UPDATE human_action_requests SET status='superseded',closed_at=now(),updated_at=now()
+             WHERE tenant_id=$1 AND ticket_id=$2 AND status='pending'",
+        )
+        .bind(fact.tenant_id.0)
+        .bind(&fact.ticket_id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE human_notification_deliveries SET status='cancelled'
+             WHERE tenant_id=$1 AND status='pending' AND request_id IN
+              (SELECT id FROM human_action_requests WHERE tenant_id=$1 AND ticket_id=$2)",
+        )
+        .bind(fact.tenant_id.0)
+        .bind(&fact.ticket_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let unchanged = !key.is_empty() && fact.source_version == version && key == fact.source_key;
+    if !key.is_empty() && fact.source_version == version && !unchanged {
         return Err(ManagerError::InvalidInput(
             "conflicting fact at the same source version".into(),
         ));
     }
 
+    // A decision already accepted for this artifact cannot be reopened by a
+    // repeated observation while its lifecycle update is still in flight.
+    let resolved = if let Some(action) = &fact.action {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM human_action_requests
+              WHERE tenant_id=$1 AND ticket_id=$2 AND source=$3
+                AND action_kind=$4 AND artifact_key=$5 AND assignment_key=$6
+                AND status='resolved')",
+        )
+        .bind(fact.tenant_id.0)
+        .bind(&fact.ticket_id)
+        .bind(&fact.source)
+        .bind(&action.action_kind)
+        .bind(&action.artifact_key)
+        .bind(&action.assignment_key)
+        .fetch_one(&mut *tx)
+        .await?
+    } else {
+        false
+    };
+    let current_action = fact.action.as_ref().filter(|_| !resolved);
     // Preserve the current request across unrelated lifecycle version bumps.
     let pending: Vec<(Uuid, String, String, String)> = sqlx::query_as(
         "SELECT id,action_kind,artifact_key,assignment_key
@@ -120,7 +179,7 @@ pub async fn reconcile(
     .bind(&fact.source)
     .fetch_all(&mut *tx)
     .await?;
-    let keep = fact.action.as_ref().and_then(|action| {
+    let keep = current_action.and_then(|action| {
         pending
             .iter()
             .find(|(_, kind, artifact, assignment)| {
@@ -148,8 +207,10 @@ pub async fn reconcile(
             .await?;
         }
     }
-    if let Some(action) = &fact.action {
-        if keep.is_none() {
+    if let Some(action) = current_action {
+        let request_id = if let Some(id) = keep {
+            id
+        } else {
             let id = Uuid::new_v4();
             let audit_id = Uuid::new_v4();
             sqlx::query(
@@ -187,40 +248,56 @@ pub async fn reconcile(
             .bind(audit_id)
             .execute(&mut *tx)
             .await?;
-            // Queue the chosen verified recipient in the same transaction as
-            // the request. The worker rechecks eligibility before sending.
-            sqlx::query(
-                "INSERT INTO human_notification_deliveries
-                 (id,request_id,organization_id,tenant_id,event_key,recipient_user_id,kind,status)
-                 SELECT $1,$2,$3,$4,$5,u.id,'required_action','pending'
-                 FROM tenants t JOIN organizations o ON o.id=t.organization_id
+            id
+        };
+        // Repeated observations can enqueue mail after a recipient is added.
+        // The request keeps its original event key across lifecycle bumps.
+        let (event_key, already_queued): (String, bool) = sqlx::query_as(
+            "SELECT r.event_key, EXISTS(SELECT 1 FROM human_notification_deliveries d
+              WHERE d.request_id=r.id) FROM human_action_requests r WHERE r.id=$1",
+        )
+        .bind(request_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !already_queued {
+            let recipient: Option<Uuid> = sqlx::query_scalar(
+                "SELECT u.id FROM tenants t JOIN organizations o ON o.id=t.organization_id
                  LEFT JOIN tenant_notification_settings s ON s.tenant_id=t.id
                  JOIN users u ON u.id=COALESCE(s.primary_user_id,
-                   (SELECT m2.user_id FROM memberships m2
-                    JOIN users u2 ON u2.id=m2.user_id AND u2.status='active'
+                   (SELECT m2.user_id FROM memberships m2 JOIN users u2 ON u2.id=m2.user_id
                     JOIN user_email_contacts c2 ON c2.user_id=m2.user_id
                     WHERE m2.organization_id=o.id AND m2.status='active' AND m2.role='admin'
-                    ORDER BY (m2.user_id=o.owner_user_id) DESC,m2.user_id LIMIT 1))
+                      AND u2.status='active' ORDER BY (m2.user_id=o.owner_user_id) DESC,m2.user_id LIMIT 1))
                  JOIN memberships m ON m.organization_id=o.id AND m.user_id=u.id
                  JOIN user_email_contacts c ON c.user_id=u.id
-                 WHERE t.id=$4 AND o.id=$3 AND o.status='ready'
-                   AND t.desired_state NOT IN ('deleting','deleted')
+                 WHERE t.id=$1 AND t.organization_id=$2 AND o.status='ready'
                    AND u.status='active' AND m.status='active'
                    AND (m.role='admin' OR u.id=o.owner_user_id)
-                   AND NOT EXISTS (SELECT 1 FROM user_email_opt_outs x WHERE x.user_id=u.id)
-                 ON CONFLICT (tenant_id,event_key,recipient_user_id,kind) DO NOTHING",
+                   AND NOT EXISTS (SELECT 1 FROM user_email_opt_outs x WHERE x.user_id=u.id)",
             )
-            .bind(Uuid::new_v4())
-            .bind(id)
-            .bind(fact.organization_id.0)
             .bind(fact.tenant_id.0)
-            .bind(&action.event_key)
-            .execute(&mut *tx)
+            .bind(fact.organization_id.0)
+            .fetch_optional(&mut *tx)
             .await?;
+            if let Some(recipient) = recipient {
+                sqlx::query(
+                    "INSERT INTO human_notification_deliveries
+                     (id,request_id,organization_id,tenant_id,event_key,recipient_user_id,kind,status)
+                     VALUES ($1,$2,$3,$4,$5,$6,'required_action','pending') ON CONFLICT DO NOTHING",
+                )
+                .bind(Uuid::new_v4())
+                .bind(request_id)
+                .bind(fact.organization_id.0)
+                .bind(fact.tenant_id.0)
+                .bind(&event_key)
+                .bind(recipient)
+                .execute(&mut *tx)
+                .await?;
+            }
         }
     }
     sqlx::query(
-        "UPDATE human_action_cursors SET source_version=$4,source_key=$5,updated_at=now()
+        "UPDATE human_action_cursors SET source_version=$4,source_key=$5,terminal=$6,updated_at=now()
          WHERE tenant_id=$1 AND ticket_id=$2 AND source=$3",
     )
     .bind(fact.tenant_id.0)
@@ -228,8 +305,13 @@ pub async fn reconcile(
     .bind(&fact.source)
     .bind(fact.source_version)
     .bind(&fact.source_key)
+    .bind(fact.terminal)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(ReconcileResult::Advanced)
+    Ok(if unchanged {
+        ReconcileResult::Unchanged
+    } else {
+        ReconcileResult::Advanced
+    })
 }
