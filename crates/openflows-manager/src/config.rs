@@ -169,6 +169,8 @@ pub const DEFAULT_CODER_VERSION_BASELINE: &str = "v2.37.3";
 pub const DEFAULT_PROVISIONER_BACKEND: &str = "docker";
 pub const REDIS_ADMIN_URL_ENV: &str = "OPENFLOWS_REDIS_ADMIN_URL";
 pub const RUNTIME_REDIS_URL_ENV: &str = "OPENFLOWS_RUNTIME_REDIS_URL";
+mod mail;
+pub use mail::*;
 
 // ---------------------------------------------------------------------------
 // Template release source configuration.
@@ -376,7 +378,7 @@ impl HostedReleaseConfig {
                 _ => {
                     return Err(format!(
                         "{RELEASE_MAX_DOWNLOAD_BYTES_ENV} must be a positive byte count"
-                    ))
+                    ));
                 }
             },
         };
@@ -388,7 +390,7 @@ impl HostedReleaseConfig {
                 _ => {
                     return Err(format!(
                         "{RELEASE_TIMEOUT_SECS_ENV} must be a positive number of seconds"
-                    ))
+                    ));
                 }
             },
         };
@@ -762,6 +764,7 @@ pub struct ManagerConfig {
     pub release_source: ReleaseSourceConfig,
     /// Tenant runtime limits (minimal infrastructure safeguards).
     pub tenant_limits: TenantLimits,
+    pub mail: MailConfig,
 }
 
 impl ManagerConfig {
@@ -772,6 +775,7 @@ impl ManagerConfig {
     /// Manager must not silently fall back to local behavior.
     pub fn from_env() -> Result<Self, String> {
         let mode = Mode::parse(std::env::var(MODE_ENV).ok().as_deref())?;
+        let mail = MailConfig::from_env(mode == Mode::Hosted)?;
         let connected_local_enabled = parse_bool(CONNECTED_LOCAL_ENABLED_ENV, false)?;
 
         let database_url = std::env::var(DATABASE_URL_ENV)
@@ -894,6 +898,7 @@ impl ManagerConfig {
                     runtime_redis_url: Some(runtime_redis_url),
                     release_source,
                     tenant_limits,
+                    mail,
                 })
             }
             Mode::Local => Ok(ManagerConfig {
@@ -915,6 +920,7 @@ impl ManagerConfig {
                 runtime_redis_url,
                 release_source,
                 tenant_limits,
+                mail,
             }),
         }
     }
@@ -926,45 +932,8 @@ fn http_addr_from_env() -> String {
 
 /// Build a local/test [`ManagerConfig`] without touching the environment. Used
 /// by `AppState` constructors and unit tests that assemble a Manager directly.
-pub fn local_test_config() -> ManagerConfig {
-    ManagerConfig {
-        mode: Mode::Local,
-        connected_local_enabled: false,
-        database_url: None,
-        secret_provider: DEFAULT_SECRET_PROVIDER.to_string(),
-        http_addr: "127.0.0.1:3002".to_string(),
-        auth: AuthConfig {
-            client_id: String::new(),
-            public_url: "http://127.0.0.1:3002".to_string(),
-            github_api_base: "https://api.github.com".to_string(),
-            cookie_secure: false,
-            allow_loopback: true,
-            master_key: Some(dev_master_key()),
-        },
-        github_client_secret_ref: None,
-        crypto_master_key_ref: None,
-        coder_url: None,
-        coder_operator_token_ref: None,
-        coder_hook_secret_ref: None,
-        coder_version_baseline: DEFAULT_CODER_VERSION_BASELINE.to_string(),
-        provisioner_backend: DEFAULT_PROVISIONER_BACKEND.to_string(),
-        redis_admin_url: None,
-        runtime_redis_url: None,
-        github_app: GithubAppConfig {
-            app_id: None,
-            app_slug: None,
-            private_key_ref: None,
-            webhook_secret_ref: None,
-            webhook_body_limit: DEFAULT_WEBHOOK_BODY_LIMIT,
-        },
-        release_source: ReleaseSourceConfig::Local,
-        tenant_limits: TenantLimits {
-            max_tenants_per_org: DEFAULT_TENANT_MAX_PER_ORG,
-            max_workers_per_tenant: DEFAULT_TENANT_MAX_WORKERS,
-            max_concurrent_provisioning_ops: DEFAULT_TENANT_MAX_PROVISIONING_OPS,
-        },
-    }
-}
+mod local_test;
+pub use local_test::local_test_config;
 
 #[cfg(test)]
 mod tests {
@@ -1036,6 +1005,15 @@ mod tests {
         TENANT_MAX_PER_ORG_ENV,
         TENANT_MAX_WORKERS_ENV,
         TENANT_MAX_PROVISIONING_OPS_ENV,
+        MAIL_TRANSPORT_ENV,
+        MAIL_HOST_ENV,
+        MAIL_PORT_ENV,
+        MAIL_USERNAME_ENV,
+        MAIL_CREDENTIALS_REF_ENV,
+        MAIL_FROM_ENV,
+        MAIL_CAPTURE_DIR_ENV,
+        MAIL_TIMEOUT_SECS_ENV,
+        MAIL_RATE_PER_MINUTE_ENV,
     ];
 
     #[test]
@@ -1093,6 +1071,11 @@ mod tests {
         std::env::set_var(CODER_URL_ENV, "https://coder.example.com");
         std::env::set_var(CODER_OPERATOR_TOKEN_REF_ENV, "ref:coder-operator-token");
         std::env::set_var(PROVISIONER_BACKEND_ENV, "kubernetes");
+        std::env::set_var(MAIL_TRANSPORT_ENV, "smtp");
+        std::env::set_var(MAIL_HOST_ENV, "smtp.example.test");
+        std::env::set_var(MAIL_USERNAME_ENV, "openflows-mailer");
+        std::env::set_var(MAIL_CREDENTIALS_REF_ENV, "ref:mail-credentials");
+        std::env::set_var(MAIL_FROM_ENV, "OpenFlows <noreply@example.test>");
     }
 
     #[test]

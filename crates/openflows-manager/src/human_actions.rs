@@ -187,6 +187,36 @@ pub async fn reconcile(
             .bind(audit_id)
             .execute(&mut *tx)
             .await?;
+            // Queue the chosen verified recipient in the same transaction as
+            // the request. The worker rechecks eligibility before sending.
+            sqlx::query(
+                "INSERT INTO human_notification_deliveries
+                 (id,request_id,organization_id,tenant_id,event_key,recipient_user_id,kind,status)
+                 SELECT $1,$2,$3,$4,$5,u.id,'required_action','pending'
+                 FROM tenants t JOIN organizations o ON o.id=t.organization_id
+                 LEFT JOIN tenant_notification_settings s ON s.tenant_id=t.id
+                 JOIN users u ON u.id=COALESCE(s.primary_user_id,
+                   (SELECT m2.user_id FROM memberships m2
+                    JOIN users u2 ON u2.id=m2.user_id AND u2.status='active'
+                    JOIN user_email_contacts c2 ON c2.user_id=m2.user_id
+                    WHERE m2.organization_id=o.id AND m2.status='active' AND m2.role='admin'
+                    ORDER BY (m2.user_id=o.owner_user_id) DESC,m2.user_id LIMIT 1))
+                 JOIN memberships m ON m.organization_id=o.id AND m.user_id=u.id
+                 JOIN user_email_contacts c ON c.user_id=u.id
+                 WHERE t.id=$4 AND o.id=$3 AND o.status='ready'
+                   AND t.desired_state NOT IN ('deleting','deleted')
+                   AND u.status='active' AND m.status='active'
+                   AND (m.role='admin' OR u.id=o.owner_user_id)
+                   AND NOT EXISTS (SELECT 1 FROM user_email_opt_outs x WHERE x.user_id=u.id)
+                 ON CONFLICT (tenant_id,event_key,recipient_user_id,kind) DO NOTHING",
+            )
+            .bind(Uuid::new_v4())
+            .bind(id)
+            .bind(fact.organization_id.0)
+            .bind(fact.tenant_id.0)
+            .bind(&action.event_key)
+            .execute(&mut *tx)
+            .await?;
         }
     }
     sqlx::query(

@@ -72,6 +72,13 @@ pub async fn overview(
             .fetch_one(pool)
             .await
             .map_err(ManagerError::from)?;
+    let mail_deliveries = counts(
+        pool,
+        "SELECT status, count(*) FROM human_notification_deliveries
+         WHERE created_at > now() - interval '30 days' OR status IN ('pending','failed')
+         GROUP BY status",
+    )
+    .await?;
     let templates: Vec<(String, String, i64)> = sqlx::query_as(
         "SELECT r.version, r.status, count(t.id)
            FROM template_releases r
@@ -92,6 +99,7 @@ pub async fn overview(
         "github_connections": { "total": total(&connections), "by_status": connections },
         "operations": { "by_state": operations },
         "outbox_pending": outbox_pending,
+        "mail_deliveries": { "by_status": mail_deliveries },
         "templates": templates
             .into_iter()
             .map(|(version, status, tenants)| json!({"version": version, "status": status, "tenants": tenants}))
