@@ -4559,21 +4559,9 @@ mod tests {
         }
     }
 
-    // The post() future is large; run on a roomier stack than the 2 MiB test default.
     #[test]
     fn unapproved_pr_with_changes_requested_dispatches_rework_instead_of_deferring() {
-        std::thread::Builder::new()
-            .stack_size(16 * 1024 * 1024)
-            .spawn(|| {
-                tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .unwrap()
-                    .block_on(unapproved_pr_with_changes_requested_rework_body())
-            })
-            .unwrap()
-            .join()
-            .unwrap();
+        rework::on_large_stack(unapproved_pr_with_changes_requested_rework_body);
     }
 
     async fn unapproved_pr_with_changes_requested_rework_body() {
@@ -4661,8 +4649,12 @@ mod tests {
         comments.assert_async().await;
     }
 
-    #[tokio::test]
-    async fn unapproved_pr_with_inline_comments_dispatches_rework_instead_of_deferring() {
+    #[test]
+    fn unapproved_pr_with_inline_comments_dispatches_rework_instead_of_deferring() {
+        rework::on_large_stack(unapproved_pr_with_inline_comments_rework_body);
+    }
+
+    async fn unapproved_pr_with_inline_comments_rework_body() {
         let mut server = mockito::Server::new_async().await;
         let pr = server
             .mock("GET", "/repos/org/repo/pulls/42")

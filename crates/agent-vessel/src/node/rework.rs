@@ -68,3 +68,25 @@ pub(super) fn build_ci_fix_directive(
     );
     out
 }
+
+/// Run an async test body on a roomier stack than the 2 MiB test-thread
+/// default: the `post()` future is large and sits near that limit.
+#[cfg(test)]
+pub(super) fn on_large_stack<F, Fut>(body: F)
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()>,
+{
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(body())
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
