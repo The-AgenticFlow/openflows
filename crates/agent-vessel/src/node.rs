@@ -3411,6 +3411,20 @@ impl VesselNode {
             .and_then(|p| p["head_sha"].as_str().map(|s| s.to_string()))
     }
 
+    /// Whether the tenant backlog still allows new rework work on this ticket.
+    /// A ticket paused or archived since the last NEXUS gate pass must not get a
+    /// fresh `/ci_fix` or `/address_review`. With no stored gate result (runs
+    /// that never gated), nothing is withheld.
+    async fn backlog_allows_rework(store: &SharedStore, ticket_id: &str) -> bool {
+        if ticket_id.starts_with("T-CI-") {
+            return true;
+        }
+        match store.get_typed::<Vec<String>>("backlog_eligible").await {
+            Some(ids) => ids.iter().any(|id| id == ticket_id),
+            None => true,
+        }
+    }
+
     /// Dispatch a `/address_review` directive into the responsible FORGE's
     /// existing Coder chat, keyed by role name (`ticket:{id}:chat:forge`).
     ///
@@ -3428,6 +3442,14 @@ impl VesselNode {
             debug!(
                 ticket_id,
                 pr_number, "address_review dispatch disabled by config"
+            );
+            return false;
+        }
+
+        if !Self::backlog_allows_rework(store, ticket_id).await {
+            debug!(
+                ticket_id,
+                pr_number, "Ticket is not on the ready backlog — not dispatching /address_review"
             );
             return false;
         }
@@ -3503,6 +3525,13 @@ impl VesselNode {
         reason: &str,
         failure_detail: Option<&github::CiFailureDetail>,
     ) -> bool {
+        if !Self::backlog_allows_rework(store, ticket_id).await {
+            debug!(
+                ticket_id,
+                pr_number, "Ticket is not on the ready backlog — not dispatching /ci_fix"
+            );
+            return false;
+        }
         let directive =
             build_ci_fix_directive(pr_number, ticket_id, head_branch, reason, failure_detail);
 

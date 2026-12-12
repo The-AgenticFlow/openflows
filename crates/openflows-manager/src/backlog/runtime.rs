@@ -32,6 +32,7 @@ pub const CLAIM_TTL_SECS: f64 = 600.0;
 pub const MAX_CLAIM: i64 = 10;
 /// Upper bound on tickets in one sync.
 pub const MAX_SYNC_TICKETS: usize = 500;
+const MAX_EARLIER_NUMBERS: usize = 20_000;
 
 /// `POST /runtime/backlog/claim` body.
 #[derive(Debug, Deserialize)]
@@ -112,6 +113,12 @@ pub struct SyncRequest {
     /// holder's lease lapsed, go back to the queue.
     #[serde(default)]
     pub complete: bool,
+    /// Issue numbers the controller already sent in earlier batches of the
+    /// same snapshot. A snapshot over [`MAX_SYNC_TICKETS`] arrives in several
+    /// requests; only the last has `complete`, and it names the rest here so
+    /// they are not mistaken for missing.
+    #[serde(default)]
+    pub earlier: Vec<i32>,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -342,6 +349,11 @@ impl BacklogService {
         req: SyncRequest,
     ) -> Result<SyncResponse, ManagerError> {
         require_controller(scope)?;
+        if req.earlier.len() > MAX_EARLIER_NUMBERS {
+            return Err(ManagerError::InvalidInput(
+                "too many earlier issue numbers".into(),
+            ));
+        }
         if req.tickets.len() > MAX_SYNC_TICKETS {
             return Err(ManagerError::InvalidInput(
                 "too many tickets in one sync".into(),
@@ -433,7 +445,11 @@ impl BacklogService {
                 continue;
             };
 
-            let token_matches = ticket.claim_token.is_some() && ticket.claim_token == token;
+            // The shared token alone is not enough: a live lease belongs to the
+            // controller that holds it, so another workspace cannot renew it.
+            let holder_ok = lapsed || holder.is_none() || holder == Some(scope.workspace_id.0);
+            let token_matches =
+                ticket.claim_token.is_some() && ticket.claim_token == token && holder_ok;
             // After a restart the controller has no token, but it can re-assert
             // an in-flight ticket nobody else holds.
             let reassert = ticket.in_flight
@@ -480,7 +496,8 @@ impl BacklogService {
 
         let mut requeued = 0;
         if req.complete {
-            let mentioned: Vec<i32> = req.tickets.iter().map(|t| t.issue_number).collect();
+            let mut mentioned: Vec<i32> = req.tickets.iter().map(|t| t.issue_number).collect();
+            mentioned.extend_from_slice(&req.earlier);
             requeued = sqlx::query(
                 "UPDATE backlog_items
                     SET progress = 'queued', blocked_reason = 'RECOVERED', phase = NULL,

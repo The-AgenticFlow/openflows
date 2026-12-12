@@ -276,6 +276,14 @@ fn backlog_sync_request_schema() -> ObjectBuilder {
             "complete",
             boolean().description(Some("`tickets` lists everything the controller holds")),
         )
+        .property(
+            "earlier",
+            ArrayBuilder::new()
+                .items(ObjectBuilder::new().schema_type(Type::Integer))
+                .description(Some(
+                    "issue numbers sent in earlier batches of the same snapshot",
+                )),
+        )
         .required("tickets")
 }
 

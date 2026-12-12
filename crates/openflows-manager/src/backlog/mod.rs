@@ -398,6 +398,7 @@ impl BacklogService {
             .idempotency
             .execute(&req, move |conn| {
                 Box::pin(async move {
+                    lock_tenant(conn, tenant_id).await?;
                     let rank = edge_rank(conn, tenant_id, top).await?;
                     let existing: Option<(Uuid, Option<DateTime<Utc>>)> = sqlx::query_as(
                         "SELECT id, archived_at FROM backlog_items

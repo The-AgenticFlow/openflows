@@ -85,7 +85,8 @@ fn progress_follows_the_ticket_and_github_lifecycle() {
             TicketStatus::AwaitingHuman {
                 worker_id: worker(),
                 reason: "x".into(),
-                attempts: 1
+                attempts: 1,
+                kind: None
             },
             None,
             false
@@ -304,4 +305,26 @@ fn the_gate_admits_backlog_and_synthetic_ci_tickets_only() {
     let mut ci_titled = ticket(3, TicketStatus::Open);
     ci_titled.title = "CI setup pipeline".into();
     assert!(!dispatchable(&ci_titled, &eligible));
+}
+
+#[test]
+fn large_snapshots_split_into_batches_and_only_the_last_is_complete() {
+    let tickets: Vec<Ticket> = (1..=1100).map(|n| ticket(n, TicketStatus::Open)).collect();
+    let req = build_sync(
+        &tickets,
+        &Claims::new(),
+        &HashMap::new(),
+        &HashMap::new(),
+        &HashSet::new(),
+        &HashMap::new(),
+    );
+    assert_eq!(req.tickets.len(), 1100);
+    let batches = req.into_batches();
+    assert_eq!(batches.len(), 3);
+    assert!(batches[..2]
+        .iter()
+        .all(|b| !b.complete && b.earlier.is_empty()));
+    assert!(batches[2].complete);
+    assert_eq!(batches[2].earlier.len(), 1000);
+    assert_eq!(batches[2].tickets.len(), 100);
 }

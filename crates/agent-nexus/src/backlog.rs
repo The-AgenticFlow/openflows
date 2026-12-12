@@ -86,6 +86,40 @@ pub struct SyncTicket {
 pub struct SyncRequest {
     pub tickets: Vec<SyncTicket>,
     pub complete: bool,
+    /// Issue numbers sent in earlier batches of the same snapshot.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<i32>,
+}
+
+impl SyncRequest {
+    /// Split a full snapshot into Manager-sized batches. Only the last batch
+    /// is `complete`, and it names the numbers of the earlier ones.
+    pub fn into_batches(self) -> Vec<SyncRequest> {
+        if self.tickets.len() <= MAX_SYNC_TICKETS {
+            return vec![self];
+        }
+        let complete = self.complete;
+        let numbers: Vec<i32> = self.tickets.iter().map(|t| t.issue_number).collect();
+        let chunks: Vec<Vec<SyncTicket>> = self
+            .tickets
+            .chunks(MAX_SYNC_TICKETS)
+            .map(<[SyncTicket]>::to_vec)
+            .collect();
+        let last = chunks.len() - 1;
+        chunks
+            .into_iter()
+            .enumerate()
+            .map(|(i, tickets)| SyncRequest {
+                earlier: if i == last {
+                    numbers[..numbers.len() - tickets.len()].to_vec()
+                } else {
+                    Vec::new()
+                },
+                complete: complete && i == last,
+                tickets,
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -273,7 +307,8 @@ pub fn progress_report(
     report
 }
 
-/// Build the sync for every GitHub-backed ticket this controller knows.
+/// Build the sync for every GitHub-backed ticket this controller knows (split
+/// it with [`SyncRequest::into_batches`] before sending).
 /// Never-started tickets without a claim are included so the Manager can say
 /// they are not in the backlog (rollout cleanup of auto-imported tickets).
 /// `issue_titles` carries the current GitHub title for issues fetched this
@@ -323,11 +358,10 @@ pub fn build_sync(
             )),
         });
     }
-    let complete = out.len() <= MAX_SYNC_TICKETS;
-    out.truncate(MAX_SYNC_TICKETS);
     SyncRequest {
         tickets: out,
-        complete,
+        complete: true,
+        earlier: Vec::new(),
     }
 }
 
@@ -648,14 +682,24 @@ impl NexusNode {
             })
             .collect();
 
-        let request = build_sync(tickets, &claims, &phases, &open_prs, closed_issues, issue_titles);
-        let response = match runtime.backlog_sync(&request).await {
-            Ok(r) => r,
-            Err(error) => {
-                warn!(%error, "Backlog sync failed; no new work starts this pass");
-                return HashSet::new();
+        let request = build_sync(
+            tickets,
+            &claims,
+            &phases,
+            &open_prs,
+            closed_issues,
+            issue_titles,
+        );
+        let mut response = SyncResponse { items: Vec::new() };
+        for batch in request.clone().into_batches() {
+            match runtime.backlog_sync(&batch).await {
+                Ok(r) => response.items.extend(r.items),
+                Err(error) => {
+                    warn!(%error, "Backlog sync failed; no new work starts this pass");
+                    return HashSet::new();
+                }
             }
-        };
+        }
         let applied = apply_sync(&response, tickets, &mut claims);
         if !applied.dropped.is_empty() {
             info!(
@@ -679,6 +723,7 @@ impl NexusNode {
                 .backlog_sync(&SyncRequest {
                     tickets: release,
                     complete: false,
+                    earlier: Vec::new(),
                 })
                 .await
             {
@@ -738,8 +783,12 @@ impl NexusNode {
                 let idle_forge = slots
                     .values()
                     .filter(|s| {
-                        matches!(s.status, config::WorkerStatus::Idle)
-                            && Self::worker_role(&s.id) == "forge"
+                        // A Done slot is recycled to Idle as soon as work is
+                        // assignable, so it counts as capacity now.
+                        matches!(
+                            s.status,
+                            config::WorkerStatus::Idle | config::WorkerStatus::Done { .. }
+                        ) && Self::worker_role(&s.id) == "forge"
                     })
                     .count();
                 let waiting = tickets.iter().filter(|t| dispatchable(t, eligible)).count();
@@ -829,6 +878,7 @@ impl NexusNode {
                 .backlog_sync(&SyncRequest {
                     tickets: gone,
                     complete: false,
+                    earlier: Vec::new(),
                 })
                 .await
             {

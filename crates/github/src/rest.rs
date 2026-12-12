@@ -160,10 +160,7 @@ impl GithubRestClient {
     /// Follow GitHub's `Link: <…>; rel="next"` pagination and collect every
     /// page into a single `Vec<T>`. Stops after 10 pages (1 000 items at
     /// per_page=100) to bound the request count.
-    async fn get_json_paginated<T: for<'de> Deserialize<'de>>(
-        &self,
-        url: &str,
-    ) -> Result<Vec<T>> {
+    async fn get_json_paginated<T: for<'de> Deserialize<'de>>(&self, url: &str) -> Result<Vec<T>> {
         const MAX_PAGES: usize = 10;
         let mut all = Vec::new();
         let mut next_url = Some(url.to_string());
