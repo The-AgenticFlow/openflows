@@ -91,6 +91,22 @@ pub struct RuntimeChatResponse {
     pub created: bool,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct HumanDecisionAdvice {
+    pub id: uuid::Uuid,
+    pub source: String,
+    pub action_kind: String,
+    pub action: String,
+    pub rationale: String,
+    pub artifact_key: String,
+    pub source_version: i64,
+    pub phase: String,
+    pub revision: i64,
+    pub review_round: i64,
+    pub tested_head: Option<String>,
+    pub pr_number: Option<i64>,
+}
+
 fn default_chat_created() -> bool {
     true
 }
@@ -209,6 +225,23 @@ impl RuntimeControlClient {
             bail!("human action reconciliation returned {}", response.status());
         }
         Ok(())
+    }
+
+    pub async fn human_decisions(&self, ticket_id: &str) -> Result<Vec<HumanDecisionAdvice>> {
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("ticket_id", ticket_id)
+            .finish();
+        let path = format!("/api/v1/runtime/human-actions/decisions?{query}");
+        let response = self
+            .send_retrying_refresh(reqwest::Method::GET, &path, None, None)
+            .await?;
+        if !response.status().is_success() {
+            bail!("human decisions returned {}", response.status());
+        }
+        response
+            .json()
+            .await
+            .context("invalid human decisions response")
     }
 
     pub async fn heartbeat(&self) -> Result<()> {
