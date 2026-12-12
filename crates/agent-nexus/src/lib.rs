@@ -5529,6 +5529,14 @@ impl Node for NexusNode {
                     continue;
                 }
 
+                if !is_synthetic_ci_setup_ticket(ticket) && !eligible.contains(tid) {
+                    debug!(
+                        ticket_id = %tid,
+                        "Skipping rework provisioning — ticket is not eligible this pass"
+                    );
+                    continue;
+                }
+
                 let rework_key = full_ticket_key(tid, KEY_TICKET_REWORK_DIRECTIVE, "forge");
                 if store.get(&rework_key).await.is_none() {
                     continue;

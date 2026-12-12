@@ -209,16 +209,22 @@ fn truncate_bytes(value: &str, max: usize) -> &str {
 }
 
 /// Map a ticket's runtime state to the backlog's progress vocabulary.
+/// `github_title` overrides the cached ticket title when the issue was
+/// fetched this pass; `None` omits the title so the Manager keeps its
+/// existing snapshot.
 pub fn progress_report(
     ticket: &Ticket,
     phase: Option<&PhaseInfo>,
     open_pr: Option<u64>,
     issue_closed: bool,
+    github_title: Option<&str>,
 ) -> ProgressReport {
     let mut report = ProgressReport {
         phase: lower_code(phase.and_then(|p| p.phase.as_deref())),
         active_role: lower_code(phase.and_then(|p| p.role.as_deref())),
-        title: Some(truncate_bytes(&ticket.title, 1024).to_string())
+        title: github_title
+            .or(Some(&ticket.title))
+            .map(|t| truncate_bytes(t, 1024).to_string())
             .filter(|t| !t.trim().is_empty()),
         issue_state: issue_closed.then(|| "closed".to_string()),
         ..Default::default()
@@ -270,12 +276,15 @@ pub fn progress_report(
 /// Build the sync for every GitHub-backed ticket this controller knows.
 /// Never-started tickets without a claim are included so the Manager can say
 /// they are not in the backlog (rollout cleanup of auto-imported tickets).
+/// `issue_titles` carries the current GitHub title for issues fetched this
+/// pass; absent entries fall back to the ticket's cached title.
 pub fn build_sync(
     tickets: &[Ticket],
     claims: &Claims,
     phases: &HashMap<String, PhaseInfo>,
     open_prs: &HashMap<String, u64>,
     closed_issues: &HashSet<i32>,
+    issue_titles: &HashMap<i32, String>,
 ) -> SyncRequest {
     let mut out = Vec::new();
     for ticket in tickets {
@@ -293,6 +302,7 @@ pub fn build_sync(
         else {
             continue;
         };
+        let github_title = issue_titles.get(&number).map(|s| s.as_str());
         out.push(SyncTicket {
             issue_number: number,
             ticket_id: ticket.id.clone(),
@@ -309,6 +319,7 @@ pub fn build_sync(
                 phases.get(&ticket.id),
                 open_prs.get(&ticket.id).copied(),
                 closed_issues.contains(&number),
+                github_title,
             )),
         });
     }
@@ -472,6 +483,21 @@ impl IssueSnapshot {
             .collect()
     }
 
+    /// Current GitHub titles for issues fetched this pass, keyed by number.
+    fn title_map(&self) -> HashMap<i32, String> {
+        if !self.fetched {
+            return HashMap::new();
+        }
+        self.issues
+            .iter()
+            .filter(|i| i.pull_request.is_none())
+            .filter_map(|i| {
+                let n = i32::try_from(i.number).ok()?;
+                Some((n, i.title.clone()))
+            })
+            .collect()
+    }
+
     /// Local runs: tickets whose issue is open and carries the ready label
     /// (the list was already fetched filtered by it).
     fn labeled_eligible(&self, tickets: &[Ticket]) -> HashSet<String> {
@@ -526,7 +552,11 @@ impl NexusNode {
             }
         };
         let snapshot = IssueSnapshot {
-            complete: gh_issues.len() < 100,
+            complete: if hosted {
+                gh_issues.len() < 100
+            } else {
+                true // labeled list is fully paginated
+            },
             fetched: true,
             issues: gh_issues,
         };
@@ -585,6 +615,7 @@ impl NexusNode {
         runtime: &crate::runtime_control::RuntimeControlClient,
         tickets: &mut Vec<Ticket>,
         closed_issues: &HashSet<i32>,
+        issue_titles: &HashMap<i32, String>,
     ) -> HashSet<String> {
         let mut claims: Claims = store
             .get_typed(KEY_BACKLOG_CLAIMS)
@@ -617,7 +648,7 @@ impl NexusNode {
             })
             .collect();
 
-        let request = build_sync(tickets, &claims, &phases, &open_prs, closed_issues);
+        let request = build_sync(tickets, &claims, &phases, &open_prs, closed_issues, issue_titles);
         let response = match runtime.backlog_sync(&request).await {
             Ok(r) => r,
             Err(error) => {
@@ -674,7 +705,8 @@ impl NexusNode {
         match &self.runtime_control {
             Some(runtime) => {
                 let closed = issues.closed_among(tickets);
-                self.hosted_backlog_sync(store, runtime, tickets, &closed)
+                let titles = issues.title_map();
+                self.hosted_backlog_sync(store, runtime, tickets, &closed, &titles)
                     .await
             }
             None => issues.labeled_eligible(tickets),
@@ -762,13 +794,13 @@ impl NexusNode {
             let number = item.issue_number as u64;
             let found = match issues.iter().find(|i| i.number == number) {
                 Some(issue) => Some((issue.title.clone(), issue.body.clone().unwrap_or_default())),
-                None => self
-                    .fetch_open_issue(repository, number)
-                    .await
-                    .unwrap_or_else(|error| {
-                        warn!(%error, issue = number, "Could not read claimed issue; keeping the claim");
-                        Some((item.title.clone(), String::new()))
-                    }),
+                None => match self.fetch_open_issue(repository, number).await {
+                    Ok(result) => result,
+                    Err(error) => {
+                        warn!(%error, issue = number, "Could not read claimed issue; deferring dispatch until next pass");
+                        continue;
+                    }
+                },
             };
             match found {
                 Some((title, body)) => {

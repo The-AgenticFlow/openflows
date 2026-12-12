@@ -36,7 +36,7 @@ impl GithubRestClient {
         self.get_json(&url).await
     }
 
-    /// Open issues (and pull requests) carrying `label`, newest first.
+    /// Open issues (and pull requests) carrying `label`, following pagination.
     pub async fn list_open_issues_labeled(
         &self,
         owner: &str,
@@ -48,7 +48,7 @@ impl GithubRestClient {
             &[("state", "open"), ("labels", label), ("per_page", "100")],
         )
         .context("invalid GitHub issues URL")?;
-        self.get_json(url.as_str()).await
+        self.get_json_paginated(url.as_str()).await
     }
 
     /// One issue (or pull request) by number. `None` when GitHub reports it

@@ -43,7 +43,7 @@ fn issue_numbers_come_from_urls_or_ids_and_skip_synthetic_tickets() {
 #[test]
 fn progress_follows_the_ticket_and_github_lifecycle() {
     let p = |s: TicketStatus, pr: Option<u64>, closed: bool| {
-        progress_report(&ticket(1, s), None, pr, closed)
+        progress_report(&ticket(1, s), None, pr, closed, None)
     };
     assert_eq!(p(TicketStatus::Open, None, false).progress, "claimed");
     assert_eq!(
@@ -117,7 +117,7 @@ fn progress_follows_the_ticket_and_github_lifecycle() {
 fn long_titles_fit_the_byte_limit_and_bad_tokens_are_not_sent() {
     let mut t = ticket(1, TicketStatus::Open);
     t.title = "é".repeat(800); // 1600 bytes
-    let title = progress_report(&t, None, None, false).title.unwrap();
+    let title = progress_report(&t, None, None, false, None).title.unwrap();
     assert!(title.len() <= 1024 && title.chars().all(|c| c == 'é'));
 
     let mut claims = Claims::new();
@@ -136,6 +136,7 @@ fn long_titles_fit_the_byte_limit_and_bad_tokens_are_not_sent() {
         &HashMap::new(),
         &HashMap::new(),
         &HashSet::new(),
+        &HashMap::new(),
     );
     assert_eq!(req.tickets[0].claim_token, None);
 }
@@ -156,6 +157,7 @@ fn phase_and_role_are_reduced_to_safe_codes() {
         Some(&phase),
         None,
         false,
+        None,
     );
     assert_eq!(r.phase.as_deref(), Some("review_ready"));
     assert_eq!(r.active_role, None);
@@ -200,6 +202,7 @@ fn sync_lists_claimed_and_unclaimed_tickets_but_not_finished_strangers() {
         &HashMap::new(),
         &HashMap::new(),
         &HashSet::new(),
+        &HashMap::new(),
     );
     let ids: Vec<_> = req.tickets.iter().map(|t| t.ticket_id.as_str()).collect();
     assert_eq!(ids, vec!["T-001", "T-002"]);

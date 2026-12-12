@@ -500,7 +500,7 @@ impl BacklogService {
             .await?
             .rows_affected() as i64;
         }
-        if !enforced {
+        if !enforced && req.complete {
             sqlx::query("UPDATE tenants SET backlog_enforced_at = now() WHERE id = $1")
                 .bind(tenant_id.0)
                 .execute(&mut *tx)
