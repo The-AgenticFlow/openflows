@@ -4,26 +4,18 @@ use tracing::info;
 
 use crate::transport::WorkspaceTransport;
 
-/// Provisions configuration files and skills into worker workspaces.
-pub struct Provisioner {
-    /// Orchestrator source directory (contains orchestration/).
-    orchestrator_dir: PathBuf,
-}
+/// Verifies runtime assets and applies dynamic workspace configuration.
+pub struct Provisioner;
 
 impl Provisioner {
-    pub fn new(orchestrator_dir: impl Into<PathBuf>) -> Self {
-        Self {
-            orchestrator_dir: orchestrator_dir.into(),
-        }
+    pub fn new(_orchestrator_dir: impl Into<PathBuf>) -> Self {
+        Self
     }
 
     /// Materialize all provisioning artifacts into a workspace via the transport.
     ///
-    /// Reads `registry.json` for the given role and provisions:
-    /// 1. `.agents/skills/<name>/SKILL.md` for each listed skill
-    /// 2. `.mcp.json` from the role's mcp config
-    /// 3. Standards files (CODING.md, SECURITY.md, REVIEW.md)
-    /// 4. Role persona file (as `<role>.agent.md` and `AGENTS.md`)
+    /// Verifies runtime-installed persona and skills for the role, then merges
+    /// the role's dynamic MCP servers into the workspace configuration.
     pub async fn provision_role(
         &self,
         transport: &dyn WorkspaceTransport,
@@ -42,118 +34,46 @@ impl Provisioner {
         }
 
         let mut generated_paths = Vec::new();
-        let runtime_owned = transport
+        let runtime_assets_present = transport
             .path_exists(".agents/.openflows-runtime-assets")
-            .await
-            .context("Failed to check runtime asset ownership")?;
-
-        // Required skills must be available before an agent can start.
-        transport
-            .create_dir_all(".agents/skills")
-            .await
-            .context("Failed to create required skills directory")?;
-        for skill_name in &entry.skills {
-            let source = self
-                .orchestrator_dir
-                .join("orchestration/plugin/skills")
-                .join(skill_name)
-                .join("SKILL.md");
-            let target = format!(".agents/skills/{skill_name}/SKILL.md");
-            if !runtime_owned || !transport.path_exists(&target).await? {
-                transport
-                    .copy_file(&source, &target)
-                    .await
-                    .with_context(|| format!("Failed to provision required skill {skill_name}"))?;
-            }
-            generated_paths.push(target);
-        }
-
-        // Keep complete command documents accessible beyond startup excerpts.
-        let commands = self.orchestrator_dir.join("orchestration/plugin/commands");
-        if commands.is_dir() {
-            for entry in std::fs::read_dir(&commands)? {
-                let path = entry?.path();
-                if path.extension().and_then(|s| s.to_str()) == Some("md") {
-                    let name = path.file_name().unwrap().to_string_lossy();
-                    let target = format!(".agents/commands/{name}");
-                    if !runtime_owned || !transport.path_exists(&target).await? {
-                        transport
-                            .copy_file(&path, &target)
-                            .await
-                            .context("Failed to provision command instructions")?;
-                    }
-                    generated_paths.push(target);
-                }
-            }
-        }
-
-        // 2. Provision .mcp.json
-        if !entry.mcp.is_null() && !entry.mcp.as_object().map(|o| o.is_empty()).unwrap_or(true) {
-            let mcp_json = serde_json::to_string_pretty(&entry.mcp)?;
-            transport
-                .write_file(".mcp.json", &mcp_json)
-                .await
-                .context("Failed to write .mcp.json")?;
-            generated_paths.push(".mcp.json".to_owned());
-            info!(role, "Provisioned .mcp.json");
-        }
-
-        // 3. Provision standards files
-        let standards_dir = self
-            .orchestrator_dir
-            .join("orchestration")
-            .join("agent")
-            .join("standards");
-
-        for standard in &["CODING.md", "SECURITY.md", "REVIEW.md"] {
-            let path = standards_dir.join(standard);
-            if path.exists() {
-                transport
-                    .copy_file(&path, standard)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("Failed to provision {}: {}", standard, e))?;
-                generated_paths.push((*standard).to_owned());
-                info!(standard, role, "Provisioned standard");
-            }
-        }
-
-        // 4. Provision role persona
-        let persona_path = self
-            .orchestrator_dir
-            .join("orchestration")
-            .join("agent")
-            .join("agents")
-            .join(format!("{}.agent.md", role));
-
+            .await?
+            || transport
+                .path_exists("/home/coder/.coder/AGENTS.md")
+                .await?
+            || transport.path_exists("AGENTS.md").await?;
         anyhow::ensure!(
-            persona_path.is_file(),
-            "Required persona missing: {}",
-            persona_path.display()
+            runtime_assets_present,
+            "workspace runtime has not installed the {role} persona"
         );
-        {
-            if !runtime_owned || !transport.path_exists(&format!("{}.agent.md", role)).await? {
-                transport
-                    .copy_file(&persona_path, &format!("{}.agent.md", role))
-                    .await
-                    .map_err(|e| anyhow::anyhow!("Failed to provision persona: {}", e))?;
-            }
-            generated_paths.push(format!("{role}.agent.md"));
-            info!(role, "Provisioned persona");
+        for skill in &entry.skills {
+            let path = format!(".agents/skills/{skill}/SKILL.md");
+            anyhow::ensure!(
+                transport.path_exists(&path).await?,
+                "workspace runtime has not installed required skill {skill}"
+            );
+        }
 
-            // Also materialize the persona as the workspace's AGENTS.md. Coder's
-            // Coder Agents reads AGENTS.md from the agent's working directory (and
-            // ~/.coder/AGENTS.md) and injects it into the system prompt for every
-            // conversation in this workspace, so the persona is delivered
-            // server-side and persists across chats instead of being bundled into a
-            // fragile first request.
-            if !runtime_owned || !transport.path_exists("AGENTS.md").await? {
-                transport
-                    .copy_file(&persona_path, "AGENTS.md")
-                    .await
-                    .map_err(|e| anyhow::anyhow!("Failed to provision AGENTS.md persona: {}", e))?;
+        // Preserve existing workspace MCP servers and fill only missing names.
+        if !entry.mcp.is_null() && !entry.mcp.as_object().map(|o| o.is_empty()).unwrap_or(true) {
+            let existed = transport.path_exists(".mcp.json").await?;
+            let current = if existed {
+                Some(
+                    serde_json::from_str::<serde_json::Value>(
+                        &transport.read_file(".mcp.json").await?,
+                    )
+                    .context("Workspace .mcp.json is invalid; refusing to replace it")?,
+                )
+            } else {
+                None
+            };
+            let merged = merge_mcp_config(current, entry.mcp.clone())?;
+            transport
+                .write_file(".mcp.json", &serde_json::to_string_pretty(&merged)?)
+                .await?;
+            if !existed {
+                generated_paths.push(".mcp.json".to_owned());
             }
-            generated_paths.push("AGENTS.md".to_owned());
-            info!(role, "Provisioned AGENTS.md persona");
+            info!(role, "Merged registry MCP servers into .mcp.json");
         }
 
         // Local excludes keep generated instructions out of candidate commits; tracked changes stay visible.
@@ -189,6 +109,35 @@ impl Provisioner {
 
         Ok(())
     }
+}
+
+fn merge_mcp_config(
+    current: Option<serde_json::Value>,
+    generated: serde_json::Value,
+) -> anyhow::Result<serde_json::Value> {
+    let mut current = current.unwrap_or_else(|| serde_json::json!({"mcpServers": {}}));
+    let current_obj = current
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("Workspace .mcp.json must be a JSON object"))?;
+    let generated_obj = generated
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("Registry MCP config must be a JSON object"))?;
+    let servers = current_obj
+        .entry("mcpServers")
+        .or_insert_with(|| serde_json::json!({}));
+    let servers = servers
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("Workspace mcpServers must be a JSON object"))?;
+    if let Some(additions) = generated_obj.get("mcpServers").and_then(|v| v.as_object()) {
+        for (name, config) in additions {
+            servers.entry(name.clone()).or_insert(config.clone());
+        }
+    } else {
+        for (name, config) in generated_obj {
+            servers.entry(name.clone()).or_insert(config.clone());
+        }
+    }
+    Ok(current)
 }
 
 #[cfg(test)]
@@ -259,18 +208,6 @@ mod tests {
         }
     }
 
-    fn persona_dir() -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
-        let agents = dir.path().join("orchestration/agent/agents");
-        std::fs::create_dir_all(&agents).unwrap();
-        std::fs::write(
-            agents.join("forge.agent.md"),
-            "# Forge persona\nBuild awesome code.\n",
-        )
-        .unwrap();
-        dir
-    }
-
     fn registry() -> Registry {
         Registry {
             default_cli: String::new(),
@@ -314,7 +251,10 @@ mod tests {
             .provision_role(&transport, "forge", &registry())
             .await
             .is_err());
-        let orch = persona_dir();
+        transport
+            .write_file("AGENTS.md", "Runtime persona")
+            .await
+            .unwrap();
         let mut reg = registry();
         reg.team[0].skills.push("missing-skill".into());
         assert!(Provisioner::new(orch.path())
@@ -324,33 +264,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn provisions_agents_md_persona_for_enabled_role() {
-        let orch = persona_dir();
-        let commands = orch.path().join("orchestration/plugin/commands");
-        std::fs::create_dir_all(&commands).unwrap();
-        std::fs::write(commands.join("plan.md"), "Read the full planning skill").unwrap();
+    async fn accepts_runtime_installed_persona_without_copying_static_assets() {
+        let orch = tempfile::tempdir().unwrap();
         let transport = MemTransport::default();
+        transport
+            .write_file("AGENTS.md", "Runtime persona")
+            .await
+            .unwrap();
         let provisioner = Provisioner::new(orch.path());
         provisioner
             .provision_role(&transport, "forge", &registry())
             .await
             .unwrap();
 
-        let agents_md = transport.written("AGENTS.md").expect("AGENTS.md written");
-        assert!(agents_md.contains("Forge persona"));
-        let persona = transport
-            .written("forge.agent.md")
-            .expect("forge.agent.md written");
-        assert!(persona.contains("Forge persona"));
         assert_eq!(
-            transport.written(".agents/commands/plan.md").as_deref(),
-            Some("Read the full planning skill")
+            transport.written("AGENTS.md").as_deref(),
+            Some("Runtime persona")
         );
+        assert_eq!(transport.written("forge.agent.md"), None);
+        assert_eq!(transport.written(".agents/commands/plan.md"), None);
     }
 
     #[tokio::test]
     async fn preserves_runtime_installed_role_assets() {
-        let orch = persona_dir();
+        let orch = tempfile::tempdir().unwrap();
         let commands = orch.path().join("orchestration/plugin/commands");
         let skills = orch
             .path()
@@ -417,19 +354,19 @@ mod tests {
             .unwrap();
         assert_eq!(
             transport.written(".agents/commands/plan.md").as_deref(),
-            Some("Old command")
+            Some("Runtime command")
         );
         assert_eq!(
             transport
                 .written(".agents/skills/forge-planning/SKILL.md")
                 .as_deref(),
-            Some("Old skill")
+            Some("Runtime skill")
         );
     }
 
     #[tokio::test]
     async fn skips_agents_md_for_disabled_role() {
-        let orch = persona_dir();
+        let orch = tempfile::tempdir().unwrap();
         let transport = MemTransport::default();
         let provisioner = Provisioner::new(orch.path());
         provisioner

@@ -701,7 +701,7 @@ impl NexusNode {
                 let organization_id = client.get_default_organization_id().await.context(
                     "Failed to resolve organization_id for LORE chat; ensure Coder has a default organization",
                 )?;
-                self.ensure_workspace_instructions(store, client, &workspace_id, worker_id)
+                self.ensure_workspace_assets(store, client, &workspace_id, worker_id)
                     .await
                     .context("LORE instructions unavailable; deferring chat")?;
                 let mut labels = serde_json::Map::new();

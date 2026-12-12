@@ -1,9 +1,7 @@
 # OpenFlows workspace image: the runtime every role workspace starts from.
 #
 # It holds the tools the startup steps use, the OpenFlows programs, and the shared
-# startup library (lib/bootstrap.sh). Role assets (personas, skills, hooks) are not
-# part of it yet: workspaces still install them from the tenant artifacts volume or
-# the Manager's bundle.
+# startup library (lib/bootstrap.sh) and the role assets installed from this image.
 #
 # The programs are copied from /usr/local/bin of the image named by PROGRAMS_IMAGE:
 #   release  --build-arg PROGRAMS_IMAGE=ghcr.io/the-agenticflow/openflows@sha256:…
@@ -49,11 +47,14 @@ COPY --from=programs /usr/local/bin/openflows /usr/local/bin/openflows-harness /
 # Docker initializes a new program volume from this directory on container start.
 RUN mkdir -p /opt/openflows/programs \
     && ln /usr/local/bin/openflows /usr/local/bin/openflows-harness /opt/openflows/programs/
-COPY lib/bootstrap.sh /opt/openflows/runtime/lib/bootstrap.sh
-COPY bin/openflows-credential-refresh /opt/openflows/runtime/bin/openflows-credential-refresh
-COPY VERSION /opt/openflows/runtime/VERSION
+COPY orchestration /opt/openflows/assets/orchestration
+COPY runtime/lib/bootstrap.sh /opt/openflows/runtime/lib/bootstrap.sh
+COPY runtime/bin/openflows-credential-refresh /opt/openflows/runtime/bin/openflows-credential-refresh
+COPY runtime/bin/openflows-runtime /usr/local/bin/openflows-runtime
+COPY runtime/VERSION /opt/openflows/runtime/VERSION
 RUN chmod 0755 /usr/local/bin/openflows /usr/local/bin/openflows-harness \
         /opt/openflows/runtime/bin/openflows-credential-refresh \
+    && chmod 0755 /usr/local/bin/openflows-runtime \
     && chmod 0644 /opt/openflows/runtime/lib/bootstrap.sh /opt/openflows/runtime/VERSION
 
 LABEL org.opencontainers.image.title="openflows-workspace" \

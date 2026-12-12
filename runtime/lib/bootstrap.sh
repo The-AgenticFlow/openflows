@@ -284,9 +284,7 @@ of_configure_git_identity() {
 }
 
 # of_install_artifact_bundle — set ASSETS_DIR to the role assets (persona,
-# skills, commands, and standards). Hosted workspaces install them from
-# their pinned image with openflows-runtime install; local ones fall back to
-# the bundle compiled into openflows-harness until the local path migrates.
+# skills, commands, and standards) from the pinned workspace image.
 of_install_artifact_bundle() {
     ASSETS_DIR="$OF_HOME/.openflows/artifacts"
     if command -v openflows-runtime >/dev/null 2>&1; then
@@ -297,12 +295,8 @@ of_install_artifact_bundle() {
         fi
     elif of_hosted; then
         of_fatal "hosted workspace without openflows-runtime: the pinned image must carry the role assets"
-    elif command -v openflows-harness >/dev/null 2>&1; then
-        mkdir -p "$ASSETS_DIR"
-        of_log "Installing bundled role assets into $ASSETS_DIR"
-        if ! openflows-harness artifacts install --dir "$ASSETS_DIR"; then
-            of_fatal "cannot install the workspace artifact bundle"
-        fi
+    else
+        of_fatal "workspace image is missing openflows-runtime; static role assets must come from the pinned runtime"
     fi
     # This directory was owned by the removed CLI hook installer.
     rm -rf "$OF_HOME/.openflows/hooks"
@@ -620,8 +614,7 @@ of_bootstrap_controller() {
     of_resolve_github_tokens
     of_store_git_credentials required
     of_sync_controller_repository "${OF_REPO_URL:-}"
-    # Legacy local images have no role image bundle; their Provisioner supplies
-    # the embedded assets after startup.
+    # Install controller instructions after the repository is available.
     if [ -d "$OF_WORKSPACE/.git" ] && [ -n "${ASSETS_DIR:-}" ]; then
         of_install_role_instructions nexus
     elif [ ! -d "$OF_WORKSPACE/.git" ]; then

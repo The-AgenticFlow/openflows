@@ -1,9 +1,7 @@
 //! The immutable workspace artifact bundle.
 //!
-//! These are the files every role workspace needs at boot: the role personas,
-//! the skill and command trees, the standards, and Coder MCP config. They are compiled
-//! into whichever binary ships them, so the controller and the Manager can both
-//! publish the exact bundle of the release that built them.
+//! Static role assets are owned and installed by workspace-runtime. This crate
+//! retains the archive API for compatibility, but embeds no role assets.
 //!
 //! The bundle is content-addressed. [`archive`] serializes the tree into a
 //! deterministic gzipped tar and [`digest`] is the identifier a workspace pins,
@@ -17,161 +15,12 @@ pub struct BundledFile {
     pub content: &'static str,
 }
 
-/// Every artifact this release ships, in bundle order.
+/// Only the controller registry is embedded; static role files come from the runtime.
 pub fn files() -> Vec<BundledFile> {
-    vec![
-        // Agent configuration (schema v2)
-        BundledFile {
-            relative_path: "agent/registry.json",
-            content: include_str!("../../../orchestration/agent/registry.json"),
-        },
-        // Agent personas
-        BundledFile {
-            relative_path: "agent/agents/nexus.agent.md",
-            content: include_str!("../../../orchestration/agent/agents/nexus.agent.md"),
-        },
-        BundledFile {
-            relative_path: "agent/agents/forge.agent.md",
-            content: include_str!("../../../orchestration/agent/agents/forge.agent.md"),
-        },
-        BundledFile {
-            relative_path: "agent/agents/sentinel.agent.md",
-            content: include_str!("../../../orchestration/agent/agents/sentinel.agent.md"),
-        },
-        BundledFile {
-            relative_path: "agent/agents/vessel.agent.md",
-            content: include_str!("../../../orchestration/agent/agents/vessel.agent.md"),
-        },
-        BundledFile {
-            relative_path: "agent/agents/lore.agent.md",
-            content: include_str!("../../../orchestration/agent/agents/lore.agent.md"),
-        },
-        // Agent standards
-        BundledFile {
-            relative_path: "agent/standards/CODING.md",
-            content: include_str!("../../../orchestration/agent/standards/CODING.md"),
-        },
-        BundledFile {
-            relative_path: "agent/standards/REVIEW.md",
-            content: include_str!("../../../orchestration/agent/standards/REVIEW.md"),
-        },
-        BundledFile {
-            relative_path: "agent/standards/SECURITY.md",
-            content: include_str!("../../../orchestration/agent/standards/SECURITY.md"),
-        },
-        // Coder MCP configuration
-        BundledFile {
-            relative_path: "plugin/mcp/.mcp.json",
-            content: include_str!("../../../orchestration/plugin/mcp/.mcp.json"),
-        },
-        // Slash commands used by hosted worker Chats. These must be embedded
-        // because packaged deployments do not have the source checkout.
-        BundledFile {
-            relative_path: "plugin/commands/address_review.md",
-            content: include_str!("../../../orchestration/plugin/commands/address_review.md"),
-        },
-        BundledFile {
-            relative_path: "plugin/commands/assign.md",
-            content: include_str!("../../../orchestration/plugin/commands/assign.md"),
-        },
-        BundledFile {
-            relative_path: "plugin/commands/check-ci.md",
-            content: include_str!("../../../orchestration/plugin/commands/check-ci.md"),
-        },
-        BundledFile {
-            relative_path: "plugin/commands/ci_fix.md",
-            content: include_str!("../../../orchestration/plugin/commands/ci_fix.md"),
-        },
-        BundledFile {
-            relative_path: "plugin/commands/document-pr.md",
-            content: include_str!("../../../orchestration/plugin/commands/document-pr.md"),
-        },
-        BundledFile {
-            relative_path: "plugin/commands/gate-approve.md",
-            content: include_str!("../../../orchestration/plugin/commands/gate-approve.md"),
-        },
-        BundledFile {
-            relative_path: "plugin/commands/handoff.md",
-            content: include_str!("../../../orchestration/plugin/commands/handoff.md"),
-        },
-        BundledFile {
-            relative_path: "plugin/commands/merge.md",
-            content: include_str!("../../../orchestration/plugin/commands/merge.md"),
-        },
-        BundledFile {
-            relative_path: "plugin/commands/plan.md",
-            content: include_str!("../../../orchestration/plugin/commands/plan.md"),
-        },
-        BundledFile {
-            relative_path: "plugin/commands/review.md",
-            content: include_str!("../../../orchestration/plugin/commands/review.md"),
-        },
-        BundledFile {
-            relative_path: "plugin/commands/segment-done.md",
-            content: include_str!("../../../orchestration/plugin/commands/segment-done.md"),
-        },
-        BundledFile {
-            relative_path: "plugin/commands/status-check.md",
-            content: include_str!("../../../orchestration/plugin/commands/status-check.md"),
-        },
-        BundledFile {
-            relative_path: "plugin/commands/status.md",
-            content: include_str!("../../../orchestration/plugin/commands/status.md"),
-        },
-        BundledFile {
-            relative_path: "plugin/commands/update-changelog.md",
-            content: include_str!("../../../orchestration/plugin/commands/update-changelog.md"),
-        },
-        // Skills — shared
-        BundledFile {
-            relative_path: "plugin/skills/shared-harness-protocol/SKILL.md",
-            content: include_str!(
-                "../../../orchestration/plugin/skills/shared-harness-protocol/SKILL.md"
-            ),
-        },
-        // Skills — forge
-        BundledFile {
-            relative_path: "plugin/skills/forge-coding/SKILL.md",
-            content: include_str!("../../../orchestration/plugin/skills/forge-coding/SKILL.md"),
-        },
-        BundledFile {
-            relative_path: "plugin/skills/forge-planning/SKILL.md",
-            content: include_str!("../../../orchestration/plugin/skills/forge-planning/SKILL.md"),
-        },
-        // Skills — sentinel
-        BundledFile {
-            relative_path: "plugin/skills/sentinel-review/SKILL.md",
-            content: include_str!("../../../orchestration/plugin/skills/sentinel-review/SKILL.md"),
-        },
-        BundledFile {
-            relative_path: "plugin/skills/sentinel-criteria/SKILL.md",
-            content: include_str!(
-                "../../../orchestration/plugin/skills/sentinel-criteria/SKILL.md"
-            ),
-        },
-        // Skills — vessel
-        BundledFile {
-            relative_path: "plugin/skills/vessel-merge-protocol/SKILL.md",
-            content: include_str!(
-                "../../../orchestration/plugin/skills/vessel-merge-protocol/SKILL.md"
-            ),
-        },
-        BundledFile {
-            relative_path: "plugin/skills/vessel-ci-gate/SKILL.md",
-            content: include_str!("../../../orchestration/plugin/skills/vessel-ci-gate/SKILL.md"),
-        },
-        // Skills — lore
-        BundledFile {
-            relative_path: "plugin/skills/lore-documentation/SKILL.md",
-            content: include_str!(
-                "../../../orchestration/plugin/skills/lore-documentation/SKILL.md"
-            ),
-        },
-        BundledFile {
-            relative_path: "plugin/skills/lore-changelog/SKILL.md",
-            content: include_str!("../../../orchestration/plugin/skills/lore-changelog/SKILL.md"),
-        },
-    ]
+    vec![BundledFile {
+        relative_path: "agent/registry.json",
+        content: include_str!("../../../orchestration/agent/registry.json"),
+    }]
 }
 
 /// One file of the artifacts tree, at the path a workspace reads it from.
@@ -194,43 +43,7 @@ pub fn tree() -> Vec<TreeFile> {
             content: file.content.to_string(),
         });
     }
-    for (role, skills) in registry_roles() {
-        tree.push(TreeFile {
-            relative_path: format!("orchestration/agent/roles/{role}.skills"),
-            content: skills,
-        });
-    }
     tree
-}
-
-/// One `<role>.skills` manifest per registry role, holding the skills that role
-/// is granted. The registry is compiled in, so invalid JSON is a test failure,
-/// never a runtime condition.
-fn registry_roles() -> Vec<(String, String)> {
-    let registry = files()
-        .into_iter()
-        .find(|file| file.relative_path == "agent/registry.json")
-        .expect("the embedded bundle must contain agent/registry.json");
-    let registry: serde_json::Value =
-        serde_json::from_str(registry.content).expect("the embedded registry must be valid JSON");
-    registry["team"]
-        .as_array()
-        .expect("the embedded registry must have a team array")
-        .iter()
-        .map(|role| {
-            let id = role["id"]
-                .as_str()
-                .expect("a registry role must have an id");
-            let skills = role["skills"]
-                .as_array()
-                .expect("a registry role must have skills")
-                .iter()
-                .map(|skill| skill.as_str().expect("a registry skill must be a string"))
-                .collect::<Vec<_>>()
-                .join("\n");
-            (id.to_string(), format!("{skills}\n"))
-        })
-        .collect()
 }
 
 /// Serialize the artifacts tree as a deterministic gzipped tar.
@@ -276,77 +89,15 @@ pub fn digest(archive: &[u8]) -> String {
 mod tests {
     use super::*;
 
-    fn paths() -> Vec<String> {
-        tree().into_iter().map(|file| file.relative_path).collect()
+    #[test]
+    fn static_assets_are_not_embedded() {
+        assert_eq!(files().len(), 1);
+        assert_eq!(files()[0].relative_path, "agent/registry.json");
+        assert_eq!(tree().len(), 1);
     }
 
     #[test]
-    fn tree_carries_the_paths_the_templates_install() {
-        let paths = paths();
-        for required in [
-            "orchestration/plugin/mcp/.mcp.json",
-            "orchestration/agent/agents/forge.agent.md",
-            "orchestration/agent/roles/sentinel.skills",
-            "orchestration/plugin/commands/plan.md",
-            "orchestration/agent/standards/CODING.md",
-        ] {
-            assert!(
-                paths.iter().any(|path| path == required),
-                "tree is missing {required}"
-            );
-        }
-    }
-
-    #[test]
-    fn role_manifests_match_the_registry() {
-        let manifests: Vec<_> = tree()
-            .into_iter()
-            .filter(|file| file.relative_path.ends_with(".skills"))
-            .collect();
-        assert!(!manifests.is_empty());
-        let sentinel = manifests
-            .iter()
-            .find(|file| file.relative_path == "orchestration/agent/roles/sentinel.skills")
-            .expect("sentinel manifest");
-        assert_eq!(
-            sentinel.content,
-            "sentinel-review\nsentinel-criteria\nshared-harness-protocol\n"
-        );
-    }
-
-    #[test]
-    fn archive_is_deterministic_and_digest_identifies_it() {
-        let first = archive().unwrap();
-        let second = archive().unwrap();
-        assert_eq!(first, second, "the same bundle must serialize identically");
-        assert_eq!(digest(&first).len(), 64);
-        assert!(digest(&first).chars().all(|c| c.is_ascii_hexdigit()));
-        assert_ne!(digest(&first), digest(b"different bytes"));
-    }
-
-    #[test]
-    fn archive_extracts_to_the_artifacts_layout() {
-        let decoder = flate2::read::GzDecoder::new(std::io::Cursor::new(archive().unwrap()));
-        let mut archive = tar::Archive::new(decoder);
-        let mut entries = Vec::new();
-        for entry in archive.entries().unwrap() {
-            entries.push(
-                entry
-                    .unwrap()
-                    .path()
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned(),
-            );
-        }
-        assert!(entries
-            .iter()
-            .any(|path| path == "orchestration/plugin/mcp/.mcp.json"));
-        assert!(entries
-            .iter()
-            .any(|path| path == "orchestration/agent/roles/forge.skills"));
-        assert!(entries
-            .iter()
-            .any(|path| path == "orchestration/agent/agents/nexus.agent.md"));
+    fn archive_is_deterministic() {
+        assert_eq!(archive().unwrap(), archive().unwrap());
     }
 }

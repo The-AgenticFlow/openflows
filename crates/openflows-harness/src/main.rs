@@ -27,7 +27,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum ArtifactAction {
-    /// Install the workspace artifact bundle compiled into this binary
+    /// Install the (deprecated) OpenFlows artifact bundle
     Install {
         /// Directory to install the artifacts tree into
         #[arg(long)]
@@ -73,7 +73,7 @@ enum Commands {
         #[command(subcommand)]
         action: MergeAction,
     },
-    /// Install the workspace artifact bundle served by the Manager
+    /// Install the deprecated artifact bundle
     #[command(name = "artifacts")]
     Artifacts {
         #[command(subcommand)]

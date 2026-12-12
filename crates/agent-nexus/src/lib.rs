@@ -1266,9 +1266,10 @@ Before significant work, read the relevant skill file to understand the workflow
             "Coder workspace provisioned"
         );
 
-        // ── Provision configuration into the workspace ──────────────────
-        // Copy skills, standards, and persona files via SSH so the agent
-        // has everything it needs when it starts working.
+        // ── Finish workspace compatibility configuration ────────────────
+        // The pinned workspace runtime installs static role instructions at
+        // startup. The Provisioner only fills legacy local images, preserves
+        // existing MCP values, and installs OpenFlows-owned client hooks.
         //
         // A freshly-provisioned workspace can report ready/SSH-available
         // before its filesystem is actually usable — the agent's startup
@@ -1276,7 +1277,7 @@ Before significant work, read the relevant skill file to understand the workflow
         // branch, and exec into the workspace fails with "No such file or
         // directory" until that finishes. Failed provisioning leaves a durable pending marker;
         // chat creation retries setup and cannot proceed until it succeeds.
-        self.ensure_workspace_instructions(store, &client, &workspace.id, worker_id)
+        self.ensure_workspace_assets(store, &client, &workspace.id, worker_id)
             .await?;
 
         Ok(Some(workspace.id))
@@ -1374,8 +1375,9 @@ Before significant work, read the relevant skill file to understand the workflow
         );
     }
 
-    /// A persisted workspace ID is not proof that instruction provisioning succeeded.
-    async fn ensure_workspace_instructions(
+    /// A persisted workspace ID is not proof that runtime asset verification and
+    /// dynamic OpenFlows hook/MCP provisioning completed.
+    async fn ensure_workspace_assets(
         &self,
         store: &SharedStore,
         client: &coder_client::CoderClient,
@@ -1387,7 +1389,7 @@ Before significant work, read the relevant skill file to understand the workflow
             return Ok(());
         }
         let artifacts = std::env::var("ARTIFACTS_DIR").map_err(|_| {
-            anyhow::anyhow!("ARTIFACTS_DIR is required to provision agent instructions")
+            anyhow::anyhow!("ARTIFACTS_DIR is required to provision OpenFlows hooks and MCP config")
         })?;
         let registry = self.load_registry()?;
         let transport = CoderTransport::new(client.clone(), workspace_id);
@@ -1399,7 +1401,10 @@ Before significant work, read the relevant skill file to understand the workflow
             .unwrap_or(300);
         info!(
             worker_id,
-            role, workspace_id, timeout_secs, "Provisioning workspace instructions"
+            role,
+            workspace_id,
+            timeout_secs,
+            "Verifying runtime assets and provisioning OpenFlows workspace config"
         );
         let provisioner = Provisioner::new(artifacts);
         match tokio::time::timeout(
@@ -1411,7 +1416,7 @@ Before significant work, read the relevant skill file to understand the workflow
             Ok(result) => result?,
             Err(_) => {
                 anyhow::bail!(
-                    "Workspace instruction provisioning timed out after {}s for {}",
+                    "Workspace configuration provisioning timed out after {}s for {}",
                     timeout_secs,
                     workspace_id
                 );
@@ -1420,7 +1425,7 @@ Before significant work, read the relevant skill file to understand the workflow
         store.del(&key).await;
         info!(
             worker_id,
-            role, workspace_id, "Workspace instructions provisioned"
+            role, workspace_id, "Workspace configuration provisioning completed"
         );
         Ok(())
     }
@@ -1590,19 +1595,18 @@ Before significant work, read the relevant skill file to understand the workflow
         }
 
         if let Some(runtime) = &self.runtime_control {
-            // The managed Chat path must provision the required workspace
-            // instructions (AGENTS.md, role persona, skills, command documents)
-            // before starting the Chat, matching the non-managed path. This is a
-            // no-op when the instructions were already provisioned.
+            // The managed Chat path must finish compatibility configuration
+            // before starting the Chat. Static role instructions come from the
+            // pinned runtime during workspace startup.
             if let Some(client) = Self::coder_client_from_store(store).await {
                 let slots: HashMap<String, WorkerSlot> =
                     store.get_typed(KEY_WORKER_SLOTS).await.unwrap_or_default();
                 if let Some(ws) = slots.get(worker_id).and_then(|s| s.workspace_id.clone()) {
                     if let Err(error) = self
-                        .ensure_workspace_instructions(store, &client, &ws, worker_id)
+                        .ensure_workspace_assets(store, &client, &ws, worker_id)
                         .await
                     {
-                        warn!(worker_id, ticket_id, error = %error, "Managed workspace instructions unavailable; deferring chat");
+                        warn!(worker_id, ticket_id, error = %error, "Managed workspace asset setup incomplete; deferring chat");
                         return;
                     }
                 }
@@ -1896,19 +1900,16 @@ Use `openflows-harness` for all coordination:
 
         // Build comprehensive initial prompt with all context.
         //
-        // The full persona is provisioned into the workspace as `AGENTS.md`
-        // (see `provisioner::Provisioner::provision_role`), which Coder Agents
-        // reads and injects into the system prompt for every conversation in
-        // that workspace — so we keep the persona out of the first user
-        // message to keep it light and reliable. We still reference the
-        // workspace files explicitly and keep the task/skills/dispatch/coordination
-        // context inline so the orchestrator drives the ticket on message one.
+        // The pinned workspace runtime installs the persona in Coder's home
+        // scan root, where Coder injects it into every conversation. Keep it
+        // out of the first user message; include task, skill, dispatch, and
+        // coordination context so the agent can start immediately.
         let base_prompt = match persona {
             Some(_) => format!(
                 "You are the **{}** agent.\n\nYour full persona, skills, and standards are \
-                 provisioned in this workspace as `/home/coder/workspace/AGENTS.md` and `/home/coder/workspace/{}.agent.md` — use absolute file paths and read them \
-                 for your identity, capabilities, and protocols.\n\n{}\n\n{}\n\n{}\n\n{}",
-                role, role, ticket_content, skills_content, dispatch_info, coordination_info
+                 supplied by the pinned workspace runtime. Read the installed skills and command \
+                 documents when the task calls for them.\n\n{}\n\n{}\n\n{}\n\n{}",
+                role, ticket_content, skills_content, dispatch_info, coordination_info
             ),
             None => format!(
                 "## {} Agent — Ticket {}\n\nYou are **{}**, a specialized agent.\n\n{}\n\n{}\n\n{}\n\n{}",
@@ -1953,12 +1954,10 @@ Use `openflows-harness` for all coordination:
 
         // Create the chat with a bounded retry so a transient failure of the
         // first request does not silently starve the ticket and force a manual
-        // "continue". The persona is now served server-side via the workspace's
-        // `AGENTS.md` (see Provisioner::provision_role), so the first message is
-        // smaller and materially less likely to trip a failure in the first place.
+        // "continue". The runtime supplies persona instructions server-side.
         const CREATE_CHAT_MAX_ATTEMPTS: u32 = 3;
         if let Err(e) = self
-            .ensure_workspace_instructions(store, &client, &workspace_id, worker_id)
+            .ensure_workspace_assets(store, &client, &workspace_id, worker_id)
             .await
         {
             warn!(error = %e, "Agent instructions unavailable; deferring chat");
@@ -2113,7 +2112,7 @@ Use `openflows-harness` for all coordination:
         let prompt = match rework_directive.as_deref() {
             Some(directive) => Self::rework_prompt(&ticket.id, directive),
             None => format!(
-                "You are the OpenFlows {role} agent for ticket {id}.\n\nTitle: {title}\n\n{body}\n\nRead /home/coder/workspace/AGENTS.md and /home/coder/workspace/{role}.agent.md if present. Read `openflows-harness dispatch read` and `openflows-harness status get`, then write a plan and report `plan_ready` before implementation.",
+                "You are the OpenFlows {role} agent for ticket {id}.\n\nTitle: {title}\n\n{body}\n\nYour role persona is supplied by the pinned workspace runtime. Read `openflows-harness dispatch read` and `openflows-harness status get`, then write a plan and report `plan_ready` before implementation.",
                 id=ticket.id, title=ticket.title, body=ticket.body,
             ),
         };
@@ -2652,7 +2651,7 @@ Use `openflows-harness` for all coordination:
                     };
 
                     if let Err(e) = self
-                        .ensure_workspace_instructions(store, &client, &workspace_id, "sentinel")
+                        .ensure_workspace_assets(store, &client, &workspace_id, "sentinel")
                         .await
                     {
                         warn!(error = %e, "Sentinel instructions unavailable; deferring review");
@@ -2944,7 +2943,7 @@ Use `openflows-harness` for all coordination:
                     };
 
                     if let Err(e) = self
-                        .ensure_workspace_instructions(store, &client, &workspace_id, "sentinel")
+                        .ensure_workspace_assets(store, &client, &workspace_id, "sentinel")
                         .await
                     {
                         warn!(error = %e, "Sentinel instructions unavailable; deferring review");
