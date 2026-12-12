@@ -790,7 +790,7 @@ pub struct AppState {
     readiness: Arc<dyn ReadinessCheck>,
     /// The loaded configuration; mode drives whether the database-backed
     /// services are present.
-    config: ManagerConfig,
+    pub(crate) config: ManagerConfig,
     /// Database-backed services, present only when a control-plane database is
     /// configured. `None` in pure-local test mode.
     services: Option<Arc<ManagerServices>>,

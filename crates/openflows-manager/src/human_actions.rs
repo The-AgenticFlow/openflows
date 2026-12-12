@@ -168,9 +168,8 @@ pub async fn reconcile(
         false
     };
     let current_action = fact.action.as_ref().filter(|_| !resolved);
-    // Preserve the current request across unrelated lifecycle version bumps.
-    let pending: Vec<(Uuid, String, String, String)> = sqlx::query_as(
-        "SELECT id,action_kind,artifact_key,assignment_key
+    let pending: Vec<(Uuid, String, String, String, i64)> = sqlx::query_as(
+        "SELECT id,action_kind,artifact_key,assignment_key,source_version
          FROM human_action_requests
          WHERE tenant_id=$1 AND ticket_id=$2 AND source=$3 AND status='pending' FOR UPDATE",
     )
@@ -182,14 +181,15 @@ pub async fn reconcile(
     let keep = current_action.and_then(|action| {
         pending
             .iter()
-            .find(|(_, kind, artifact, assignment)| {
+            .find(|(_, kind, artifact, assignment, version)| {
                 kind == &action.action_kind
                     && artifact == &action.artifact_key
                     && assignment == &action.assignment_key
+                    && *version == fact.source_version
             })
             .map(|row| row.0)
     });
-    for (id, _, _, _) in pending {
+    for (id, _, _, _, _) in pending {
         if Some(id) != keep {
             sqlx::query(
                 "UPDATE human_action_requests SET status='superseded',closed_at=now(),updated_at=now()
