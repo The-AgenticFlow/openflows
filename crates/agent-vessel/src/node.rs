@@ -3434,7 +3434,7 @@ impl VesselNode {
             return false;
         }
 
-        if !rework::backlog_allows_rework(store, ticket_id).await {
+        if !Box::pin(rework::backlog_allows_rework(store, ticket_id)).await {
             debug!(
                 ticket_id,
                 pr_number, "Ticket is not on the ready backlog — not dispatching /address_review"
@@ -3513,7 +3513,7 @@ impl VesselNode {
         reason: &str,
         failure_detail: Option<&github::CiFailureDetail>,
     ) -> bool {
-        if !rework::backlog_allows_rework(store, ticket_id).await {
+        if !Box::pin(rework::backlog_allows_rework(store, ticket_id)).await {
             debug!(
                 ticket_id,
                 pr_number, "Ticket is not on the ready backlog — not dispatching /ci_fix"
@@ -4559,8 +4559,24 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn unapproved_pr_with_changes_requested_dispatches_rework_instead_of_deferring() {
+    // The post() future is large; run on a roomier stack than the 2 MiB test default.
+    #[test]
+    fn unapproved_pr_with_changes_requested_dispatches_rework_instead_of_deferring() {
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(unapproved_pr_with_changes_requested_rework_body())
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    async fn unapproved_pr_with_changes_requested_rework_body() {
         let mut server = mockito::Server::new_async().await;
         let pr = server
             .mock("GET", "/repos/org/repo/pulls/42")
