@@ -9,6 +9,12 @@ production multi-tenant installation.
 ## Before you start
 
 - Install Docker Compose and Rust.
+- Have a Coder Premium licence (a trial works). Every OpenFlows organization is
+  created as its own Coder organization, which Coder allows only with Premium,
+  and Manager never falls back to Coder's default organization. Without a
+  licence, creating an organization fails with `CODER_ORG_FAILED` ("Multiple
+  Organizations is a Premium feature") and no tenant can be created. Add the
+  key in Coder under Deployment, Licenses, before you create an organization.
 - Register the OpenFlows GitHub App and two GitHub clients: one for OpenFlows
   sign-in, one for Coder sign-in.
 - Provide HTTPS URLs for OpenFlows and Coder. GitHub must reach the OpenFlows
@@ -23,6 +29,31 @@ production multi-tenant installation.
 | Webhook URL | `/api/v1/webhooks/github` |
 
 Use Coder's callback URL for its separate GitHub client.
+
+### Evaluating on localhost
+
+Plain `http://localhost` is refused unless you opt in. For a local evaluation
+with `OPENFLOWS_PUBLIC_URL=http://localhost:3000`, add this to `.env.openflows`;
+otherwise Manager restarts in a loop with "public origin requires HTTPS; HTTP
+requires explicit loopback development":
+
+```sh
+OPENFLOWS_AUTH_ALLOW_LOOPBACK=true
+```
+
+Use port 3000 (the Console) for the OpenFlows callback URLs, because the
+Console forwards `/auth` and `/api/v1` to Manager.
+
+### From a release setup kit
+
+The release's setup kit carries this runbook, `deployment.compose.yml`,
+`.env.openflows.example` and `scripts/up.sh`, so you need no checkout. In a kit,
+`./scripts/up.sh` does not build the Manager: it runs that release's Manager
+image and the Console version the release pinned (`CONSOLE_VERSION`). Choose the
+release by downloading its kit. Everything else below is the same. This is a
+separate path from `setup.sh`, which keeps running without a Coder licence and
+without the Console. A step-by-step guide, including how to switch versions,
+is in [Run OpenFlows with the Console from a release](../../operations/run-the-console-from-a-release.md).
 
 ## 1. Configure
 

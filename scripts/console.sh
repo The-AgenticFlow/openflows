@@ -27,12 +27,16 @@
 # The container is named openflows-console. Any Console container started by Compose
 # (deployment.compose.yml) is stopped first, because only one can own the port; it is restarted if the
 # new Console does not come up.
-# Set CONSOLE_IMAGE_TAG to pin a version (default: develop).
+# Console version: CONSOLE_IMAGE_TAG if set, else the tag a release pinned in its setup kit
+# (the CONSOLE_VERSION file next to scripts/), else develop.
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NAME=openflows-console
+if [ -z "${CONSOLE_IMAGE_TAG:-}" ] && [ -s "${ROOT}/CONSOLE_VERSION" ]; then
+    CONSOLE_IMAGE_TAG="$(tr -d '[:space:]' < "${ROOT}/CONSOLE_VERSION")"
+fi
 IMAGE="ghcr.io/the-agenticflow/openflows-console:${CONSOLE_IMAGE_TAG:-develop}"
 PORT=3000
 MANAGER_URL=""

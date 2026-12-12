@@ -115,9 +115,9 @@ expect_result "an unknown target fails" 1 "unknown target riscv64" bash "$SCRIPT
 echo "Setup kit"
 # kit VERSION: a setup kit packed the way release-assets.yml packs it, from this checkout.
 # The paths release-assets.yml packs into the kit, read from its `tar` command so this test
-# follows the workflow. RELEASE_VERSION is written by the workflow, so it is left out here.
+# follows the workflow. RELEASE_VERSION and CONSOLE_VERSION are written by the workflow, so they are left out here.
 KIT_PATHS="$(awk '/-setup\.tar\.gz" --transform/ {on=1; next} on {print; if ($0 !~ /\\$/) exit}' \
-    "${ROOT}/.github/workflows/release-assets.yml" | sed 's/\\$//' | tr -s ' \n' ' ' | sed 's/RELEASE_VERSION//')"
+    "${ROOT}/.github/workflows/release-assets.yml" | sed 's/\\$//' | tr -s ' \n' ' ' | sed 's/RELEASE_VERSION//; s/CONSOLE_VERSION//')"
 [ -n "$KIT_PATHS" ] || { echo "could not read the kit's files from release-assets.yml"; exit 1; }
 kit() {
     local version="$1" tag="openflows-${1}" dir
@@ -126,6 +126,7 @@ kit() {
     # shellcheck disable=SC2086 # the paths include a glob, as in the workflow
     (cd "$ROOT" && tar -cf - $KIT_PATHS) | tar -xf - -C "$dir"
     printf '%s\n' "$version" >"${dir}/RELEASE_VERSION"
+    printf 'develop\n' >"${dir}/CONSOLE_VERSION"
 }
 pack_kit() { # pack_kit VERSION: archive the kit folder and write its checksum
     local tag="openflows-${1}"
