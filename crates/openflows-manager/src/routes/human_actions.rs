@@ -247,7 +247,19 @@ pub async fn submit(
             "request is no longer current",
         ));
     }
-    let store = state.human_action_store(tenant).await?;
+    let namespace = tenant.to_string();
+    let store = if let Some(url) = state.runtime_redis_url() {
+        pocketflow_core::SharedStore::new_redis_with_tenant(url, Some(namespace))
+            .await
+            .map_err(ManagerError::Service)?
+    } else if state.store().tenant() == namespace {
+        state.store().clone()
+    } else {
+        return Err(ManagerError::api(
+            "SERVICE_UNAVAILABLE",
+            "tenant lifecycle store unavailable",
+        ));
+    };
     let current = store
         .lifecycle(&ticket)
         .await

@@ -992,25 +992,8 @@ impl AppState {
         &self.store
     }
 
-    /// Open the authoritative tenant namespace, rather than the Manager's
-    /// control-plane namespace. Tests can use their matching in-memory store.
-    pub async fn human_action_store(
-        &self,
-        tenant: crate::id::TenantId,
-    ) -> Result<SharedStore, ManagerError> {
-        let namespace = tenant.to_string();
-        if let Some(url) = self.config.runtime_redis_url.as_deref() {
-            return SharedStore::new_redis_with_tenant(url, Some(namespace))
-                .await
-                .map_err(ManagerError::Service);
-        }
-        if self.store.tenant() == namespace {
-            return Ok(self.store.clone());
-        }
-        Err(ManagerError::api(
-            "SERVICE_UNAVAILABLE",
-            "tenant lifecycle store unavailable",
-        ))
+    pub fn runtime_redis_url(&self) -> Option<&str> {
+        self.config.runtime_redis_url.as_deref()
     }
 
     pub fn services(&self) -> Option<&Arc<ManagerServices>> {
