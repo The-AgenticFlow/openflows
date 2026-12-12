@@ -77,4 +77,55 @@ impl GithubRestClient {
             .map(Some)
             .with_context(|| format!("Failed to parse GitHub response from {}", url))
     }
+
+    /// Follow GitHub's `Link: <…>; rel="next"` pagination and collect every
+    /// page into a single `Vec<T>`. Stops after 10 pages (1 000 items at
+    /// per_page=100) to bound the request count.
+    async fn get_json_paginated<T: for<'de> Deserialize<'de>>(&self, url: &str) -> Result<Vec<T>> {
+        const MAX_PAGES: usize = 10;
+        let mut all = Vec::new();
+        let mut next_url = Some(url.to_string());
+        for _ in 0..MAX_PAGES {
+            let Some(page_url) = next_url.take() else {
+                break;
+            };
+            debug!(url = %page_url, "GitHub API GET (paginated)");
+            let resp = self.send_with_retry(|| self.build_get(&page_url)).await?;
+            let status = resp.status();
+            if !status.is_success() {
+                let body = resp.text().await.unwrap_or_default();
+                anyhow::bail!("GitHub API error {}: {}", status, body);
+            }
+            next_url = resp
+                .headers()
+                .get("link")
+                .and_then(|v| v.to_str().ok())
+                .and_then(parse_next_link);
+            let page: Vec<T> = resp
+                .json()
+                .await
+                .with_context(|| format!("Failed to parse GitHub response from {}", page_url))?;
+            if page.is_empty() {
+                break;
+            }
+            all.extend(page);
+        }
+        Ok(all)
+    }
+}
+
+/// Extract the `rel="next"` URL from a GitHub `Link` header.
+fn parse_next_link(header: &str) -> Option<String> {
+    for part in header.split(',') {
+        let part = part.trim();
+        if part.ends_with("rel=\"next\"") {
+            if let (Some(start), Some(end)) = (part.find('<'), part.find('>')) {
+                let url = &part[start + 1..end];
+                if url.starts_with("https://") {
+                    return Some(url.to_string());
+                }
+            }
+        }
+    }
+    None
 }

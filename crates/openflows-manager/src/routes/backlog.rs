@@ -16,9 +16,11 @@ use crate::id::TenantId;
 use crate::routes::organizations::{
     authenticated_user, idempotency_key, parse_org, request_id, require_csrf_for_browser,
 };
+use crate::routes::{ApiRoute, Auth};
 use crate::server::AppState;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::routing::{delete, get, patch, post};
 use axum::Json;
 use serde::Deserialize;
 use uuid::Uuid;
@@ -213,4 +215,87 @@ pub async fn runtime_sync(
     let services = services(&state)?;
     let scope = crate::routes::runtime::authenticate_runtime(services, &headers).await?;
     Ok(Json(services.backlog.sync(&scope, body).await?))
+}
+
+/// OpenAPI-documented route table entries for the backlog.
+pub(crate) fn api_routes() -> Vec<ApiRoute> {
+    vec![
+        ApiRoute {
+            methods: &["GET"],
+            path: "/organizations/{org}/tenants/{tenant}/backlog",
+            tag: "backlog",
+            summary: "List a tenant's backlog",
+            auth: Auth::Bearer,
+            is_json: true,
+            success: 200,
+            description: Some("Items in rank order with their readiness and agent progress. Any member."),
+            router: get(self::list_backlog),
+        },
+        ApiRoute {
+            methods: &["POST"],
+            path: "/organizations/{org}/tenants/{tenant}/backlog",
+            tag: "backlog",
+            summary: "Add a GitHub issue to a tenant's backlog",
+            auth: Auth::Bearer,
+            is_json: true,
+            success: 201,
+            description: Some("Developer or admin. Requires an Idempotency-Key. The issue must be open and not a pull request; items start paused unless `ready` is true."),
+            router: post(self::add_backlog_item),
+        },
+        ApiRoute {
+            methods: &["GET"],
+            path: "/organizations/{org}/tenants/{tenant}/backlog/candidates",
+            tag: "backlog",
+            summary: "Open GitHub issues that can be added to the backlog",
+            auth: Auth::Bearer,
+            is_json: true,
+            success: 200,
+            description: Some("Developer or admin. Pull requests are excluded; issues already in the backlog are marked."),
+            router: get(self::backlog_candidates),
+        },
+        ApiRoute {
+            methods: &["PATCH"],
+            path: "/organizations/{org}/tenants/{tenant}/backlog/{item}",
+            tag: "backlog",
+            summary: "Change a backlog item's readiness, position, or requeue it",
+            auth: Auth::Bearer,
+            is_json: true,
+            success: 200,
+            description: Some("Developer or admin. Requires an Idempotency-Key and the item `version` last seen; a stale version returns 409 VERSION_CONFLICT."),
+            router: patch(self::update_backlog_item),
+        },
+        ApiRoute {
+            methods: &["DELETE"],
+            path: "/organizations/{org}/tenants/{tenant}/backlog/{item}",
+            tag: "backlog",
+            summary: "Remove an item from a tenant's backlog",
+            auth: Auth::Bearer,
+            is_json: true,
+            success: 200,
+            description: Some("Developer or admin. Requires an Idempotency-Key. Archives the item; an agent already working on it finishes its current attempt and does not retry."),
+            router: delete(self::archive_backlog_item),
+        },
+        ApiRoute {
+            methods: &["POST"],
+            path: "/runtime/backlog/claim",
+            tag: "runtime",
+            summary: "Claim ready backlog items",
+            auth: Auth::Bearer,
+            is_json: true,
+            success: 200,
+            description: Some("Tenant controller (nexus) runtime credential only. Atomically leases up to `max` ready items in rank order."),
+            router: post(self::runtime_claim),
+        },
+        ApiRoute {
+            methods: &["POST"],
+            path: "/runtime/backlog/sync",
+            tag: "runtime",
+            summary: "Renew backlog claims and report progress",
+            auth: Auth::Bearer,
+            is_json: true,
+            success: 200,
+            description: Some("Tenant controller (nexus) runtime credential only. Renews leases, records progress, releases items, and adopts in-flight tickets on a tenant's first sync."),
+            router: post(self::runtime_sync),
+        },
+    ]
 }

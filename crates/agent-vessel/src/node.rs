@@ -36,10 +36,12 @@ use crate::pr_monitor::{
 use crate::types::{VesselConfig, VesselOutcome};
 
 mod docs_pr;
+mod rework;
 use crate::{CiPoller, PrMerger, VesselNotifier};
 use config::docs_lifecycle::{
     non_docs_paths, ticket_from_docs_branch, DocsEvent, DOCS_BRANCH_PREFIX, DOCS_TICKET,
 };
+use rework::build_ci_fix_directive;
 
 /// VESSEL Node — DevOps Specialist and Merge Gatekeeper.
 ///
@@ -3411,20 +3413,6 @@ impl VesselNode {
             .and_then(|p| p["head_sha"].as_str().map(|s| s.to_string()))
     }
 
-    /// Whether the tenant backlog still allows new rework work on this ticket.
-    /// A ticket paused or archived since the last NEXUS gate pass must not get a
-    /// fresh `/ci_fix` or `/address_review`. With no stored gate result (runs
-    /// that never gated), nothing is withheld.
-    async fn backlog_allows_rework(store: &SharedStore, ticket_id: &str) -> bool {
-        if ticket_id.starts_with("T-CI-") {
-            return true;
-        }
-        match store.get_typed::<Vec<String>>("backlog_eligible").await {
-            Some(ids) => ids.iter().any(|id| id == ticket_id),
-            None => true,
-        }
-    }
-
     /// Dispatch a `/address_review` directive into the responsible FORGE's
     /// existing Coder chat, keyed by role name (`ticket:{id}:chat:forge`).
     ///
@@ -3446,7 +3434,7 @@ impl VesselNode {
             return false;
         }
 
-        if !Self::backlog_allows_rework(store, ticket_id).await {
+        if !rework::backlog_allows_rework(store, ticket_id).await {
             debug!(
                 ticket_id,
                 pr_number, "Ticket is not on the ready backlog — not dispatching /address_review"
@@ -3525,7 +3513,7 @@ impl VesselNode {
         reason: &str,
         failure_detail: Option<&github::CiFailureDetail>,
     ) -> bool {
-        if !Self::backlog_allows_rework(store, ticket_id).await {
+        if !rework::backlog_allows_rework(store, ticket_id).await {
             debug!(
                 ticket_id,
                 pr_number, "Ticket is not on the ready backlog — not dispatching /ci_fix"
@@ -3881,58 +3869,6 @@ impl VesselNode {
 
         Ok(())
     }
-}
-
-/// Build the lightweight `/ci_fix` chat directive for FORGE.
-///
-/// This is a **pointer**, not a dump of the whole CI output: it names the PR, the
-/// ticket, the branch, the failure reason, and the failed check names + `path:line`
-/// annotations so FORGE can reproduce and fix in its existing workspace. FORGE is
-/// instructed to reuse its existing workspace/branch (via the `/ci_fix` command and
-/// `forge-ci-fix` skill) rather than start from scratch.
-fn build_ci_fix_directive(
-    pr_number: u64,
-    ticket_id: &str,
-    head_branch: &str,
-    reason: &str,
-    failure_detail: Option<&github::CiFailureDetail>,
-) -> String {
-    let mut out = String::from("/ci_fix\n");
-    out.push_str("state: ci_failed\n");
-    out.push_str(&format!("pr: {}\n", pr_number));
-    out.push_str(&format!("ticket: {}\n", ticket_id));
-    if !head_branch.is_empty() {
-        out.push_str(&format!("branch: {}\n", head_branch));
-    }
-    if !reason.trim().is_empty() {
-        out.push_str(&format!("reason: {}\n", reason.trim()));
-    }
-
-    if let Some(detail) = failure_detail {
-        let check_names = detail.failed_check_names();
-        if !check_names.is_empty() {
-            out.push_str("checks:\n");
-            for name in check_names {
-                out.push_str(&format!("- {}\n", name));
-            }
-        }
-        if !detail.annotations.is_empty() {
-            out.push_str("annotations:\n");
-            for a in &detail.annotations {
-                out.push_str(&format!(
-                    "- **{}** `{}:{}` {}\n",
-                    a.check_name, a.path, a.start_line, a.message
-                ));
-            }
-        }
-    }
-
-    out.push_str(
-        "\nReuse your existing workspace and branch (you already have this PR checked \
-         out). Match the failed checks to .github/workflows/, reproduce and fix ALL \
-         errors locally, push, then re-run: openflows-harness status set testing",
-    );
-    out
 }
 
 fn parse_repository(repository: Option<&str>) -> (&str, &str) {

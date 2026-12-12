@@ -202,7 +202,7 @@ pub(crate) fn root_routes() -> Vec<ApiRoute> {
 
 /// Routes served under the `/api/v1` prefix (product/API surface).
 pub(crate) fn api_v1_routes() -> Vec<ApiRoute> {
-    vec![
+    let mut routes = vec![
         ApiRoute {
             methods: &["GET"],
             path: "/",
@@ -660,61 +660,6 @@ pub(crate) fn api_v1_routes() -> Vec<ApiRoute> {
             router: get(agent_activity::agent_activity),
         },
         ApiRoute {
-            methods: &["GET"],
-            path: "/organizations/{org}/tenants/{tenant}/backlog",
-            tag: "backlog",
-            summary: "List a tenant's backlog",
-            auth: Auth::Bearer,
-            is_json: true,
-            success: 200,
-            description: Some("Items in rank order with their readiness and agent progress. Any member."),
-            router: get(backlog::list_backlog),
-        },
-        ApiRoute {
-            methods: &["POST"],
-            path: "/organizations/{org}/tenants/{tenant}/backlog",
-            tag: "backlog",
-            summary: "Add a GitHub issue to a tenant's backlog",
-            auth: Auth::Bearer,
-            is_json: true,
-            success: 201,
-            description: Some("Developer or admin. Requires an Idempotency-Key. The issue must be open and not a pull request; items start paused unless `ready` is true."),
-            router: post(backlog::add_backlog_item),
-        },
-        ApiRoute {
-            methods: &["GET"],
-            path: "/organizations/{org}/tenants/{tenant}/backlog/candidates",
-            tag: "backlog",
-            summary: "Open GitHub issues that can be added to the backlog",
-            auth: Auth::Bearer,
-            is_json: true,
-            success: 200,
-            description: Some("Developer or admin. Pull requests are excluded; issues already in the backlog are marked."),
-            router: get(backlog::backlog_candidates),
-        },
-        ApiRoute {
-            methods: &["PATCH"],
-            path: "/organizations/{org}/tenants/{tenant}/backlog/{item}",
-            tag: "backlog",
-            summary: "Change a backlog item's readiness, position, or requeue it",
-            auth: Auth::Bearer,
-            is_json: true,
-            success: 200,
-            description: Some("Developer or admin. Requires an Idempotency-Key and the item `version` last seen; a stale version returns 409 VERSION_CONFLICT."),
-            router: patch(backlog::update_backlog_item),
-        },
-        ApiRoute {
-            methods: &["DELETE"],
-            path: "/organizations/{org}/tenants/{tenant}/backlog/{item}",
-            tag: "backlog",
-            summary: "Remove an item from a tenant's backlog",
-            auth: Auth::Bearer,
-            is_json: true,
-            success: 200,
-            description: Some("Developer or admin. Requires an Idempotency-Key. Archives the item; an agent already working on it finishes its current attempt and does not retry."),
-            router: delete(backlog::archive_backlog_item),
-        },
-        ApiRoute {
             methods: &["POST"],
             path: "/organizations/{org}/github/connect",
             tag: "github",
@@ -925,28 +870,6 @@ pub(crate) fn api_v1_routes() -> Vec<ApiRoute> {
         },
         ApiRoute {
             methods: &["POST"],
-            path: "/runtime/backlog/claim",
-            tag: "runtime",
-            summary: "Claim ready backlog items",
-            auth: Auth::Bearer,
-            is_json: true,
-            success: 200,
-            description: Some("Tenant controller (nexus) runtime credential only. Atomically leases up to `max` ready items in rank order."),
-            router: post(backlog::runtime_claim),
-        },
-        ApiRoute {
-            methods: &["POST"],
-            path: "/runtime/backlog/sync",
-            tag: "runtime",
-            summary: "Renew backlog claims and report progress",
-            auth: Auth::Bearer,
-            is_json: true,
-            success: 200,
-            description: Some("Tenant controller (nexus) runtime credential only. Renews leases, records progress, releases items, and adopts in-flight tickets on a tenant's first sync."),
-            router: post(backlog::runtime_sync),
-        },
-        ApiRoute {
-            methods: &["POST"],
             path: "/runtime/refresh",
             tag: "runtime",
             summary: "Refresh a runtime credential",
@@ -967,7 +890,9 @@ pub(crate) fn api_v1_routes() -> Vec<ApiRoute> {
             description: Some("Authenticated by a workspace runtime credential."),
             router: post(runtime::revoke),
         },
-    ]
+    ];
+    routes.extend(backlog::api_routes());
+    routes
 }
 
 /// Build an axum router from a list of routes (one `route()` per entry).
