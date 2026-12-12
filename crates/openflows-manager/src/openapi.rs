@@ -174,7 +174,7 @@ fn request_body_schema(path: &str, method: &str) -> Option<&'static str> {
         ("POST", "/api/v1/runtime/chats") => Some("CreateChatRequest"),
         ("POST", "/api/v1/runtime/chats/{chat}/messages") => Some("SendChatMessageRequest"),
         ("POST", "/api/v1/local/github-credential") => Some("CredentialRequest"),
-        _ => None,
+        _ => crate::backlog::openapi::request_body_schema(path, method),
     }
 }
 
@@ -224,7 +224,7 @@ fn response_schema(path: &str, method: &str) -> Option<&'static str> {
         ("POST", "/api/v1/runtime/register") => Some("RegisterResponse"),
         ("POST", "/api/v1/runtime/github-credentials") => Some("BrokerResponse"),
         ("POST", "/api/v1/local/github-credential") => Some("CredentialResponse"),
-        _ => None,
+        _ => crate::backlog::openapi::response_schema(path, method),
     }
 }
 
@@ -251,7 +251,7 @@ fn requires_idempotency_key(path: &str, method: &str) -> bool {
             )
             | ("POST", "/api/v1/runtime/workspaces")
             | ("DELETE", "/api/v1/runtime/workspaces/{workspace}")
-    )
+    ) || crate::backlog::openapi::requires_idempotency_key(path, method)
 }
 
 /// Whether a GET list operation uses `limit`/`after` cursor pagination.
@@ -390,7 +390,7 @@ fn build_paths() -> Paths {
 
 /// Reusable component schemas + security schemes for the Manager API.
 fn build_components() -> utoipa::openapi::schema::ComponentsBuilder {
-    utoipa::openapi::schema::ComponentsBuilder::new()
+    crate::backlog::openapi::components()
         .schema(
             "ApiError",
             ObjectBuilder::new()
@@ -474,7 +474,7 @@ fn error_object_schema() -> ObjectBuilder {
 
 /// A schema that is a `string` OR `null` (OAS 3.1 multi-type), matching fields
 /// that serialize absent `Option` values as explicit `null`.
-fn nullable_string() -> ObjectBuilder {
+pub(crate) fn nullable_string() -> ObjectBuilder {
     ObjectBuilder::new().schema_type(SchemaType::Array(vec![Type::String, Type::Null]))
 }
 

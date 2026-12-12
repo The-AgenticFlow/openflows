@@ -29,6 +29,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tracing::{debug, error, info, warn};
 
 pub mod a2a;
+mod backlog;
 pub mod hooks;
 mod human_projection;
 mod pr_discovery;
@@ -83,18 +84,17 @@ fn is_ci_setup_ticket(ticket: &Ticket) -> bool {
         || ticket.id.starts_with("T-CI-")
 }
 
-fn has_ci_setup_ticket(tickets: &[Ticket]) -> bool {
-    tickets.iter().any(is_ci_setup_ticket)
-}
-
 fn is_synthetic_ci_setup_ticket(ticket: &Ticket) -> bool {
     ticket.id == CI_SETUP_TICKET_ID || ticket.id.starts_with("T-CI-")
 }
 
-fn ci_setup_ticket_active(tickets: &[Ticket]) -> bool {
+fn ci_setup_ticket_active(
+    tickets: &[Ticket],
+    eligible: &std::collections::HashSet<String>,
+) -> bool {
     tickets
         .iter()
-        .any(|t| is_ci_setup_ticket(t) && t.is_assignable())
+        .any(|t| is_ci_setup_ticket(t) && backlog::dispatchable(t, eligible))
 }
 
 /// Attempt to normalize an unrecognized STATUS.json status to a known canonical status.
@@ -481,68 +481,6 @@ Before significant work, read the relevant skill file to understand the workflow
 "#,
             skills_list
         )
-    }
-
-    async fn sync_issues(&self, store: &SharedStore, owner: &str, repo_name: &str) -> Result<()> {
-        if owner.is_empty() || repo_name.is_empty() {
-            return Ok(());
-        }
-
-        let token = self.github_api_token().await?;
-
-        let client = github::GithubRestClient::new(&token);
-        let gh_issues = match client.list_open_issues(owner, repo_name).await {
-            Ok(issues) => issues,
-            Err(e) => {
-                if self.runtime_control.is_some() {
-                    return Err(e.context("GitHub issue API request failed"));
-                }
-                warn!(error = %e, "GitHub API request failed during issue sync");
-                return Ok(());
-            }
-        };
-
-        let mut tickets: Vec<Ticket> = store.get_typed(KEY_TICKETS).await.unwrap_or_default();
-
-        for issue in &gh_issues {
-            if issue.pull_request.is_some() {
-                continue;
-            }
-
-            let ticket_id = format!("T-{:03}", issue.number);
-            if let Some(existing) = tickets.iter().find(|t| t.id == ticket_id) {
-                // Preserve the current status, including AwaitingHuman. Escalation
-                // is a deliberate terminal-for-humans state — a human must drive
-                // recovery via `openflows tenant clean --name <tenant>` (which
-                // resets AwaitingHuman/Failed tickets to Open). Re-fetching the
-                // same ticket from the GitHub issue list on every sync pass must
-                // NOT silently reopen it, otherwise the controller will retry
-                // escalated work on every poll and repeat failed provisioning
-                // and notifications indefinitely.
-                debug!(
-                    ticket_id = %existing.id,
-                    status = ?existing.status,
-                    "Ticket already tracked; preserving status during issue sync"
-                );
-                continue;
-            }
-
-            info!(ticket_id, title = %issue.title, "Synced new ticket from GitHub issue");
-
-            tickets.push(Ticket {
-                id: ticket_id,
-                title: issue.title.clone(),
-                body: issue.body.clone().unwrap_or_default(),
-                priority: 0,
-                branch: None,
-                status: TicketStatus::Open,
-                issue_url: Some(issue.html_url.clone()),
-                attempts: 0,
-            });
-        }
-
-        store.set(KEY_TICKETS, json!(tickets)).await;
-        Ok(())
     }
 
     async fn sync_open_prs(&self, store: &SharedStore, owner: &str, repo_name: &str) -> Result<()> {
@@ -3925,12 +3863,17 @@ Use `openflows-harness` for all coordination:
         _store: &SharedStore,
         tickets: &mut Vec<Ticket>,
         readiness: &CiReadiness,
+        eligible: &std::collections::HashSet<String>,
     ) {
         if !matches!(readiness, CiReadiness::Missing) {
             return;
         }
 
-        if has_ci_setup_ticket(tickets) {
+        // A CI-looking GitHub issue only counts when the backlog lets it run;
+        // otherwise CI setup would wait on work nobody chose.
+        if tickets.iter().any(|t| {
+            is_ci_setup_ticket(t) && (is_synthetic_ci_setup_ticket(t) || eligible.contains(&t.id))
+        }) {
             info!("CI setup ticket already exists, skipping injection");
             return;
         }
@@ -5305,12 +5248,16 @@ impl Node for NexusNode {
         let owner = parts.next().unwrap_or("").to_string();
         let repo_name = parts.next().unwrap_or("").to_string();
 
-        if let Err(e) = self.sync_issues(store, &owner, &repo_name).await {
-            if self.runtime_control.is_some() {
-                return Err(e.context("hosted controller cannot sync GitHub issues"));
+        let issues = match self.sync_issues(store, &owner, &repo_name).await {
+            Ok(snapshot) => snapshot,
+            Err(e) => {
+                if self.runtime_control.is_some() {
+                    return Err(e.context("hosted controller cannot sync GitHub issues"));
+                }
+                warn!("Failed to sync issues from GitHub: {}", e);
+                backlog::IssueSnapshot::default()
             }
-            warn!("Failed to sync issues from GitHub: {}", e);
-        }
+        };
 
         if let Err(e) = self.sync_open_prs(store, &owner, &repo_name).await {
             if self.runtime_control.is_some() {
@@ -5335,6 +5282,11 @@ impl Node for NexusNode {
             store.set(KEY_TICKETS, json!(tickets)).await;
         }
 
+        // The backlog gate: only tickets a person chose may start (see
+        // `backlog`). Hosted controllers ask the Manager; local runs use the
+        // ready label.
+        let mut eligible = self.backlog_gate(store, &mut tickets, &issues).await;
+
         if matches!(ci_readiness, CiReadiness::Ready) {
             let removed = Self::remove_stale_ci_setup_tickets(&mut tickets);
             if removed > 0 {
@@ -5346,14 +5298,25 @@ impl Node for NexusNode {
             }
         }
 
-        self.ensure_ci_setup_ticket(store, &mut tickets, &ci_readiness);
+        self.ensure_ci_setup_ticket(store, &mut tickets, &ci_readiness, &eligible);
+
+        self.backlog_claim(
+            store,
+            &mut tickets,
+            &mut eligible,
+            &ci_readiness,
+            &issues,
+            (&owner, &repo_name),
+        )
+        .await;
+
         Self::prioritize_ci_first(&mut tickets);
 
         store.set(KEY_TICKETS, json!(tickets)).await;
 
         let tickets: Vec<Ticket> = store.get_typed(KEY_TICKETS).await.unwrap_or_default();
 
-        let has_assignable = tickets.iter().any(|t| t.is_assignable());
+        let has_assignable = tickets.iter().any(|t| backlog::dispatchable(t, &eligible));
 
         let worker_slots: HashMap<String, WorkerSlot> =
             store.get_typed(KEY_WORKER_SLOTS).await.unwrap_or_default();
@@ -5497,16 +5460,25 @@ impl Node for NexusNode {
 
         let ci_must_go_first = matches!(ci_readiness, CiReadiness::Missing)
             || (matches!(ci_readiness, CiReadiness::SetupInProgress)
-                && ci_setup_ticket_active(&tickets));
+                && ci_setup_ticket_active(&tickets, &eligible));
 
-        let assignable_tickets: Vec<&Ticket> = if ci_must_go_first {
+        let mut assignable_tickets: Vec<&Ticket> = if ci_must_go_first {
             tickets
                 .iter()
-                .filter(|t| is_ci_setup_ticket(t) && t.is_assignable())
+                .filter(|t| is_ci_setup_ticket(t) && backlog::dispatchable(t, &eligible))
                 .collect()
         } else {
-            tickets.iter().filter(|t| t.is_assignable()).collect()
+            tickets
+                .iter()
+                .filter(|t| backlog::dispatchable(t, &eligible))
+                .collect()
         };
+        // Backlog order: the first ready item a person ranked highest.
+        let claims: backlog::Claims = store
+            .get_typed(backlog::KEY_BACKLOG_CLAIMS)
+            .await
+            .unwrap_or_default();
+        assignable_tickets.sort_by_key(|t| backlog::rank_of(t, &claims));
 
         // ── Rework provisioning ─────────────────────────────────────────────
         // VESSEL persists a `/address_review` (or `/ci_fix`) rework directive
@@ -5551,6 +5523,14 @@ impl Node for NexusNode {
                     debug!(
                         ticket_id = %tid,
                         "Skipping rework provisioning — ticket is awaiting human intervention"
+                    );
+                    continue;
+                }
+
+                if !is_synthetic_ci_setup_ticket(ticket) && !eligible.contains(tid) {
+                    debug!(
+                        ticket_id = %tid,
+                        "Skipping rework provisioning — ticket is not eligible this pass"
                     );
                     continue;
                 }
@@ -6017,7 +5997,8 @@ impl Node for NexusNode {
 
             if pending_prs.is_empty() {
                 let tickets: Vec<Ticket> = store.get_typed(KEY_TICKETS).await.unwrap_or_default();
-                let has_assignable = tickets.iter().any(|t| t.is_assignable());
+                let eligible = backlog::stored_eligible(store).await;
+                let has_assignable = tickets.iter().any(|t| backlog::dispatchable(t, &eligible));
                 if has_assignable {
                     info!(
                         "merge_prs action but no open PRs — assignable tickets exist, falling through to work assignment"

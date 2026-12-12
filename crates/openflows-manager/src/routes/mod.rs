@@ -16,6 +16,7 @@ use utoipa_swagger_ui::SwaggerUi;
 pub mod agent_activity;
 pub mod audit;
 pub mod auth;
+pub mod backlog;
 pub mod coder_hooks;
 pub mod coder_identity;
 pub mod connections;
@@ -202,7 +203,7 @@ pub(crate) fn root_routes() -> Vec<ApiRoute> {
 
 /// Routes served under the `/api/v1` prefix (product/API surface).
 pub(crate) fn api_v1_routes() -> Vec<ApiRoute> {
-    vec![
+    let mut routes = vec![
         ApiRoute {
             methods: &["GET"],
             path: "/",
@@ -923,7 +924,9 @@ pub(crate) fn api_v1_routes() -> Vec<ApiRoute> {
             description: Some("Authenticated by a workspace runtime credential."),
             router: post(runtime::revoke),
         },
-    ]
+    ];
+    routes.extend(backlog::api_routes());
+    routes
 }
 
 /// Build an axum router from a list of routes (one `route()` per entry).

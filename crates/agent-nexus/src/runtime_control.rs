@@ -270,6 +270,36 @@ impl RuntimeControlClient {
         }
     }
 
+    /// Lease up to `max` ready backlog items, in rank order.
+    pub async fn backlog_claim(&self, max: usize) -> Result<Vec<crate::backlog::ClaimedItem>> {
+        let response = self
+            .send_retrying_refresh(
+                reqwest::Method::POST,
+                "/api/v1/runtime/backlog/claim",
+                Some(serde_json::json!({ "max": max })),
+                None,
+            )
+            .await?;
+        let body: crate::backlog::ClaimResponse = backlog_response(response, "claim").await?;
+        Ok(body.items)
+    }
+
+    /// Renew held backlog claims, report progress and apply releases.
+    pub async fn backlog_sync(
+        &self,
+        request: &crate::backlog::SyncRequest,
+    ) -> Result<crate::backlog::SyncResponse> {
+        let response = self
+            .send_retrying_refresh(
+                reqwest::Method::POST,
+                "/api/v1/runtime/backlog/sync",
+                Some(serde_json::to_value(request).context("encode backlog sync")?),
+                None,
+            )
+            .await?;
+        backlog_response(response, "sync").await
+    }
+
     /// Obtain a repository-scoped installation token for Nexus REST calls.
     /// Manager derives the installation, repository, and permissions from the
     /// authenticated workspace; the controller supplies only the purpose.
@@ -503,6 +533,27 @@ async fn rotate_runtime_tokens(
     tokens.access = refreshed.access_token;
     tokens.refresh = refreshed.refresh_token;
     Ok(())
+}
+
+/// Decode a backlog API response. A Manager without the backlog API answers
+/// 404; callers treat every error the same way and start no new work.
+async fn backlog_response<T: serde::de::DeserializeOwned>(
+    response: reqwest::Response,
+    what: &str,
+) -> Result<T> {
+    let status = response.status();
+    if status.is_success() {
+        return response
+            .json()
+            .await
+            .with_context(|| format!("invalid backlog {what} response"));
+    }
+    let body: serde_json::Value = response.json().await.unwrap_or_default();
+    let code = body
+        .pointer("/error/code")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("NON_API_RESPONSE");
+    bail!("backlog {what} failed with {status} ({code})")
 }
 
 #[cfg(test)]

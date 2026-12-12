@@ -37,6 +37,11 @@ class GitHub:
         pr['base']['sha'] = self.repo.head(pr['base']['ref'])
         return pr
 
+    @staticmethod
+    def labels(names):
+        """GitHub accepts label names and returns label objects."""
+        return [{'name': n} if isinstance(n, str) else n for n in names]
+
     def page(self, values, query):
         page = max(1, int(query.get('page', ['1'])[0]))
         size = min(100, max(1, int(query.get('per_page', ['100'])[0])))
@@ -110,13 +115,16 @@ class GitHub:
                 self.next_number += 1
                 issue = {'number': number, 'title': body['title'], 'body': body.get('body', ''),
                     'html_url': f'http://github-fixture/test/repo/issues/{number}',
-                    'state': 'open', 'labels': [], 'assignees': []}
+                    'state': 'open', 'labels': self.labels(body.get('labels', [])), 'assignees': []}
                 self.issues[number] = issue
                 return 201, issue
             if method == 'GET':
                 state = query.get('state', ['open'])[0]
+                # Like GitHub, `labels` is comma-separated and every label must match.
+                wanted = {l for l in query.get('labels', [''])[0].split(',') if l}
                 return 200, self.page([i for i in self.issues.values()
-                    if state == 'all' or i['state'] == state], query)
+                    if (state == 'all' or i['state'] == state) and
+                    wanted <= {l['name'] for l in i['labels']}], query)
         if len(route) >= 2 and route[0] == 'issues':
             number = int(route[1])
             issue = self.issues.get(number) or self.pulls.get(number)
@@ -130,7 +138,7 @@ class GitHub:
                         if field in body:
                             if field == 'state' and body[field] not in ('open', 'closed'):
                                 self.fail(422, 'Invalid issue state')
-                            issue[field] = body[field]
+                            issue[field] = self.labels(body[field]) if field == 'labels' else body[field]
                     return 200, issue
             if route[2:] == ['comments']:
                 comments = self.comments.setdefault(number, [])
