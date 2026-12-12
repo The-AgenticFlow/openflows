@@ -66,7 +66,7 @@ Why Postgres fits:
 
 ## 4. Data model
 
-New migration `0028_tenant_backlog.sql`:
+New migration `0029_tenant_backlog.sql`:
 
 ```sql
 CREATE TABLE backlog_items (
@@ -364,7 +364,7 @@ Each step is one PR, merged into `develop` in order.
 
 **PR 1: Manager backlog domain + human API** (`openflows`, #676)
 
-- migration `0028_tenant_backlog.sql`, new `src/backlog/{mod,service,repository}.rs`
+- migration `0029_tenant_backlog.sql`, new `src/backlog/{mod,service,repository}.rs`
 - routes in `src/routes/backlog.rs`, registered in `routes/mod.rs` with OpenAPI
   metadata
 - GitHub issue lookup and candidate listing via the existing connection
