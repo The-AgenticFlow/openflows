@@ -315,7 +315,7 @@ pub async fn submit(
             "PR identity is no longer current",
         ));
     }
-    if kind == "resolve_blocker" && phase != "blocked" {
+    if kind == "resolve_blocker" && source == "lifecycle" && phase != "blocked" {
         return Err(ManagerError::api(
             "ACTION_STALE",
             "blocker is no longer current",
