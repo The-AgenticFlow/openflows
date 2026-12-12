@@ -473,6 +473,21 @@ pub fn dispatchable(ticket: &Ticket, eligible: &HashSet<String>) -> bool {
         && (crate::is_synthetic_ci_setup_ticket(ticket) || eligible.contains(&ticket.id))
 }
 
+/// Whether NEXUS releases this slot back to Idle when work is assignable: its
+/// worker is Done, or its ticket is terminal. LORE slots are bound to merged
+/// tickets by design and are released by the docs driver instead.
+pub fn recyclable(slot: &config::WorkerSlot, tickets: &[Ticket]) -> bool {
+    use config::WorkerStatus::{Assigned, Done, Working};
+    let terminal = !crate::RoleTraits::of(&slot.id).serves_terminal_tickets
+        && match &slot.status {
+            Assigned { ticket_id, .. } | Working { ticket_id, .. } => tickets
+                .iter()
+                .any(|t| t.id == *ticket_id && t.status.is_terminal()),
+            _ => false,
+        };
+    matches!(slot.status, Done { .. }) || terminal
+}
+
 /// Backlog order for dispatch: synthetic CI first, then by backlog rank.
 pub fn rank_of(ticket: &Ticket, claims: &Claims) -> i64 {
     if crate::is_synthetic_ci_setup_ticket(ticket) {
@@ -719,20 +734,23 @@ impl NexusNode {
                     ..t.clone()
                 })
                 .collect();
-            match runtime
-                .backlog_sync(&SyncRequest {
-                    tickets: release,
+            // The Manager rejects more than MAX_SYNC_TICKETS per request, so
+            // release in batches and forget each batch only once it succeeded.
+            for batch in release.chunks(MAX_SYNC_TICKETS) {
+                let ids: Vec<String> = batch.iter().map(|t| t.ticket_id.clone()).collect();
+                let request = SyncRequest {
+                    tickets: batch.to_vec(),
                     complete: false,
                     earlier: Vec::new(),
-                })
-                .await
-            {
-                Ok(_) => {
-                    info!(tickets = ?applied.release, "Released paused or removed backlog items");
-                    tickets.retain(|t| !applied.release.contains(&t.id));
-                    claims.retain(|id, _| !applied.release.contains(id));
+                };
+                match runtime.backlog_sync(&request).await {
+                    Ok(_) => {
+                        info!(tickets = ?ids, "Released paused or removed backlog items");
+                        tickets.retain(|t| !ids.contains(&t.id));
+                        claims.retain(|id, _| !ids.contains(id));
+                    }
+                    Err(error) => warn!(%error, "Could not release paused backlog items"),
                 }
-                Err(error) => warn!(%error, "Could not release paused backlog items"),
             }
         }
         store.set(KEY_BACKLOG_CLAIMS, json!(claims)).await;
@@ -783,12 +801,10 @@ impl NexusNode {
                 let idle_forge = slots
                     .values()
                     .filter(|s| {
-                        // A Done slot is recycled to Idle as soon as work is
-                        // assignable, so it counts as capacity now.
-                        matches!(
-                            s.status,
-                            config::WorkerStatus::Idle | config::WorkerStatus::Done { .. }
-                        ) && Self::worker_role(&s.id) == "forge"
+                        // Slots NEXUS recycles once work is assignable count
+                        // as capacity now, or no item would ever be claimed.
+                        (matches!(s.status, config::WorkerStatus::Idle) || recyclable(s, tickets))
+                            && Self::worker_role(&s.id) == "forge"
                     })
                     .count();
                 let waiting = tickets.iter().filter(|t| dispatchable(t, eligible)).count();

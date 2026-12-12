@@ -5324,20 +5324,7 @@ impl Node for NexusNode {
         if has_assignable {
             let recycle: Vec<String> = worker_slots
                 .values()
-                .filter(|slot| {
-                    let is_done = matches!(slot.status, WorkerStatus::Done { .. });
-                    // LORE slots are bound to merged tickets by design and are
-                    // released by the docs driver once the docs PR is recorded.
-                    let is_terminal = !RoleTraits::of(&slot.id).serves_terminal_tickets
-                        && match &slot.status {
-                            WorkerStatus::Assigned { ticket_id, .. }
-                            | WorkerStatus::Working { ticket_id, .. } => tickets
-                                .iter()
-                                .any(|t| t.id == *ticket_id && t.status.is_terminal()),
-                            _ => false,
-                        };
-                    is_done || is_terminal
-                })
+                .filter(|slot| backlog::recyclable(slot, &tickets))
                 .map(|slot| slot.id.clone())
                 .collect();
             for worker_id in recycle {

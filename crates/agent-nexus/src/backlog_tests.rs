@@ -328,3 +328,29 @@ fn large_snapshots_split_into_batches_and_only_the_last_is_complete() {
     assert_eq!(batches[2].earlier.len(), 1000);
     assert_eq!(batches[2].tickets.len(), 100);
 }
+
+#[test]
+fn slots_nexus_recycles_count_as_capacity() {
+    use config::{WorkerSlot, WorkerStatus};
+    let slot = |status| WorkerSlot {
+        id: "forge-1".into(),
+        status,
+        workspace_id: None,
+    };
+    let merged = ticket(
+        1,
+        TicketStatus::Merged {
+            worker_id: worker(),
+            pr_number: 5,
+        },
+    );
+    let open = ticket(2, TicketStatus::Open);
+    let working = |t: &str| WorkerStatus::Working {
+        ticket_id: t.into(),
+        issue_url: None,
+    };
+    let tickets = [merged, open];
+    assert!(recyclable(&slot(working("T-001")), &tickets));
+    assert!(!recyclable(&slot(working("T-002")), &tickets));
+    assert!(!recyclable(&slot(WorkerStatus::Idle), &tickets));
+}

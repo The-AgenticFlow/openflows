@@ -1059,6 +1059,7 @@ impl Node for VesselNode {
         let has_work = exec_result["has_work"].as_bool().unwrap_or(false);
 
         let pending_prs: Vec<Value> = store.get_typed(KEY_PENDING_PRS).await.unwrap_or_default();
+        let gate = rework::ReworkGate::load(store).await;
         if !has_work {
             if !pending_prs.is_empty() {
                 // Returning no_work routes immediately back to Nexus, which
@@ -1206,6 +1207,10 @@ impl Node for VesselNode {
                     let tid = ticket_id
                         .clone()
                         .unwrap_or_else(|| format!("T-{}", pr_number));
+                    if !gate.allows(&tid) {
+                        debug!(ticket_id = %tid, pr_number, "Ticket left the ready backlog — skipping rework");
+                        continue;
+                    }
 
                     let current_ci_attempts = self.get_ci_fix_attempts(store, *pr_number).await;
                     info!(
@@ -1413,6 +1418,10 @@ impl Node for VesselNode {
                     let tid = ticket_id
                         .clone()
                         .unwrap_or_else(|| format!("T-{}", pr_number));
+                    if !gate.allows(&tid) {
+                        debug!(ticket_id = %tid, pr_number, "Ticket left the ready backlog — skipping rework");
+                        continue;
+                    }
 
                     let current_ci_attempts = self.get_ci_fix_attempts(store, *pr_number).await;
                     info!(
@@ -1602,6 +1611,10 @@ impl Node for VesselNode {
                     let tid = ticket_id
                         .clone()
                         .unwrap_or_else(|| format!("T-{}", pr_number));
+                    if !gate.allows(&tid) {
+                        debug!(ticket_id = %tid, pr_number, "Ticket left the ready backlog — skipping rework");
+                        continue;
+                    }
 
                     let current_attempts = self
                         .get_conflict_resolution_attempts(store, *pr_number)
@@ -1746,6 +1759,10 @@ impl Node for VesselNode {
                         "needs_review" => PrMonitorState::NeedsReview,
                         _ => PrMonitorState::Comments,
                     };
+                    if !matches!(monitor_state, PrMonitorState::NeedsReview) && !gate.allows(&tid) {
+                        debug!(ticket_id = %tid, pr_number, "Ticket left the ready backlog — skipping rework");
+                        continue;
+                    }
 
                     // ── NeedsReview: SENTINEL has not yet submitted an approve
                     // review on GitHub. This is a gating wait, NOT a rework
@@ -3434,14 +3451,6 @@ impl VesselNode {
             return false;
         }
 
-        if !Box::pin(rework::backlog_allows_rework(store, ticket_id)).await {
-            debug!(
-                ticket_id,
-                pr_number, "Ticket is not on the ready backlog — not dispatching /address_review"
-            );
-            return false;
-        }
-
         let repository: Option<String> = store.get_typed("repository").await;
         let (owner, repo) = parse_repository(repository.as_deref());
         let directive = collect_rework(&self.client, owner, repo, pr_number).await;
@@ -3513,13 +3522,6 @@ impl VesselNode {
         reason: &str,
         failure_detail: Option<&github::CiFailureDetail>,
     ) -> bool {
-        if !Box::pin(rework::backlog_allows_rework(store, ticket_id)).await {
-            debug!(
-                ticket_id,
-                pr_number, "Ticket is not on the ready backlog — not dispatching /ci_fix"
-            );
-            return false;
-        }
         let directive =
             build_ci_fix_directive(pr_number, ticket_id, head_branch, reason, failure_detail);
 
