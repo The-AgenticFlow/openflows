@@ -420,7 +420,10 @@ fn full_flow_requires_a2a_sentinel_testing_and_human_pr_review() {
     }
     decide(&mut s, "sentinel", Phase::Testing, true);
     assert_eq!(s.phase, Phase::Submit);
-    assert!(s.test_human.is_none(), "human testing review is off by default");
+    assert!(
+        s.test_human.is_none(),
+        "human testing review is off by default"
+    );
     run(&mut s, "forge", Event::Pr { number: 42 });
     decide(&mut s, "sentinel", Phase::Submit, true);
     assert!(!s.merge_ready("abc"));
