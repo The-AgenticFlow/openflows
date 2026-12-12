@@ -196,6 +196,21 @@ impl RuntimeControlClient {
         unreachable!()
     }
 
+    pub async fn reconcile_human_action(&self, fact: serde_json::Value) -> Result<()> {
+        let response = self
+            .send_retrying_refresh(
+                reqwest::Method::POST,
+                "/api/v1/runtime/human-actions/reconcile",
+                Some(fact),
+                None,
+            )
+            .await?;
+        if !response.status().is_success() {
+            bail!("human action reconciliation returned {}", response.status());
+        }
+        Ok(())
+    }
+
     pub async fn heartbeat(&self) -> Result<()> {
         let response = self
             .send_retrying_refresh(

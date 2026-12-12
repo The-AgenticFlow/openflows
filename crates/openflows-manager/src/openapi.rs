@@ -13,6 +13,13 @@ use utoipa::openapi::{
     Content, ObjectBuilder, OpenApi, OpenApiBuilder, Paths, Ref, RefOr, ResponseBuilder, Type,
 };
 
+mod contact_schemas;
+mod identity_schemas;
+use contact_schemas::{
+    email_contact_schema, notification_settings_schema, update_notification_settings_schema,
+};
+use identity_schemas::{organization_schema, user_schema};
+
 /// Authentication/visibility model of a route, used to attach the correct
 /// OpenAPI `security` requirement and descriptions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,6 +153,9 @@ fn json_response(description: &str, schema: &str) -> ResponseBuilder {
 /// The request-body component schema for a JSON operation, if it takes one.
 fn request_body_schema(path: &str, method: &str) -> Option<&'static str> {
     match (method, path) {
+        ("PATCH", "/api/v1/organizations/{org}/tenants/{tenant}/notifications") => {
+            Some("UpdateNotificationSettings")
+        }
         ("POST", "/api/v1/organizations") => Some("CreateOrgRequest"),
         ("PATCH", "/api/v1/organizations/{org}") => Some("UpdateOrgRequest"),
         ("PATCH", "/api/v1/organizations/{org}/members/{user}") => Some("UpdateMemberRequest"),
@@ -171,6 +181,10 @@ fn request_body_schema(path: &str, method: &str) -> Option<&'static str> {
 /// The response-body component schema for a successful JSON operation, if any.
 fn response_schema(path: &str, method: &str) -> Option<&'static str> {
     match (method, path) {
+        ("GET", "/api/v1/me/email") => Some("EmailContact"),
+        ("GET" | "PATCH", "/api/v1/organizations/{org}/tenants/{tenant}/notifications") => {
+            Some("NotificationSettings")
+        }
         ("GET", "/api/v1/me") => Some("User"),
         ("GET", "/api/v1/organizations") => Some("OrganizationList"),
         ("POST", "/api/v1/organizations") => Some("OperationResponse"),
@@ -252,7 +266,12 @@ fn is_paginated(path: &str, method: &str) -> bool {
 
 /// Build an [`Operation`] for one (method, path) route.
 fn build_operation(meta: &RouteMeta) -> utoipa::openapi::path::Operation {
-    let success = if meta.success == 204 {
+    let status = if meta.path == "/api/v1/me/email" && meta.method == "DELETE" {
+        204
+    } else {
+        meta.success
+    };
+    let success = if status == 204 {
         ResponseBuilder::new().description("No content")
     } else if let Some(schema) = response_schema(&meta.path, meta.method) {
         json_response("Successful response", schema)
@@ -263,7 +282,7 @@ fn build_operation(meta: &RouteMeta) -> utoipa::openapi::path::Operation {
     let mut op = OperationBuilder::new()
         .summary(Some(meta.summary))
         .tag(meta.tag)
-        .response(meta.success.to_string(), success);
+        .response(status.to_string(), success);
 
     if let Some(desc) = meta.description {
         op = op.description(Some(desc));
@@ -409,6 +428,10 @@ fn build_components() -> utoipa::openapi::schema::ComponentsBuilder {
         .schema("CreateChatRequest", create_chat_schema())
         .schema("SendChatMessageRequest", send_chat_message_schema())
         .schema("CredentialRequest", credential_request_schema())
+        .schema(
+            "UpdateNotificationSettings",
+            update_notification_settings_schema(),
+        )
         // ---- Response bodies ----
         .schema("OperationResponse", operation_response_schema())
         .schema(
@@ -431,6 +454,8 @@ fn build_components() -> utoipa::openapi::schema::ComponentsBuilder {
         .schema("RegisterResponse", register_response_schema())
         .schema("BrokerResponse", broker_response_schema())
         .schema("CredentialResponse", credential_response_schema())
+        .schema("EmailContact", email_contact_schema())
+        .schema("NotificationSettings", notification_settings_schema())
 }
 
 fn error_object_schema() -> ObjectBuilder {
@@ -451,37 +476,6 @@ fn error_object_schema() -> ObjectBuilder {
 /// that serialize absent `Option` values as explicit `null`.
 pub(crate) fn nullable_string() -> ObjectBuilder {
     ObjectBuilder::new().schema_type(SchemaType::Array(vec![Type::String, Type::Null]))
-}
-
-fn user_schema() -> ObjectBuilder {
-    let string = || ObjectBuilder::new().schema_type(Type::String);
-    ObjectBuilder::new()
-        .schema_type(Type::Object)
-        .description(Some("A user as returned by `/api/v1/me`"))
-        .property("id", string())
-        .property("display_name", string())
-        .property("status", string())
-        .required("id")
-        .required("display_name")
-        .required("status")
-}
-
-fn organization_schema() -> ObjectBuilder {
-    let string = || ObjectBuilder::new().schema_type(Type::String);
-    ObjectBuilder::new()
-        .schema_type(Type::Object)
-        .description(Some("An organization as returned to members"))
-        .property("id", string())
-        .property("slug", string())
-        .property("display_name", string())
-        .property("status", string())
-        .property("owner_user_id", string())
-        .property("coder_organization_id", nullable_string())
-        .required("id")
-        .required("slug")
-        .required("display_name")
-        .required("status")
-        .required("owner_user_id")
 }
 
 fn tenant_schema() -> ObjectBuilder {

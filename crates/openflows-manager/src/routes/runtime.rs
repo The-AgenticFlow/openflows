@@ -18,6 +18,80 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
+pub struct HumanActionFact {
+    pub ticket_id: String,
+    pub source: String,
+    pub source_version: i64,
+    pub source_key: String,
+    pub action: Option<crate::human_actions::CurrentAction>,
+    #[serde(default)]
+    pub terminal: bool,
+    #[serde(default)]
+    pub events: Vec<config::intervention::InterventionEvent>,
+}
+
+pub async fn reconcile_human_action(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<HumanActionFact>,
+) -> Result<Json<&'static str>, ManagerError> {
+    let services = state
+        .services()
+        .ok_or_else(|| ManagerError::api("SERVICE_UNAVAILABLE", "service unavailable"))?;
+    let scope = authenticate_runtime(services, &headers).await?;
+    if scope.workspace_role != "nexus" {
+        return Err(ManagerError::api("FORBIDDEN", "Nexus runtime required"));
+    }
+    if !matches!(body.source.as_str(), "lifecycle" | "controller_escalation") {
+        return Err(ManagerError::InvalidInput(
+            "invalid human action source".into(),
+        ));
+    }
+    if !body.events.is_empty() && body.source != "lifecycle" {
+        return Err(ManagerError::InvalidInput(
+            "events require lifecycle source".into(),
+        ));
+    }
+    if body.source_version < 0
+        || body.events.iter().any(|event| {
+            event.ticket_id != body.ticket_id
+                || event.tenant_id != scope.tenant_id.0.to_string()
+                || event.lifecycle_version > body.source_version as u64
+        })
+    {
+        return Err(ManagerError::InvalidInput(
+            "event does not match lifecycle".into(),
+        ));
+    }
+    let fact = crate::human_actions::ObservedFact {
+        organization_id: scope.organization_id,
+        tenant_id: scope.tenant_id,
+        ticket_id: body.ticket_id,
+        source: body.source,
+        source_version: body.source_version,
+        source_key: body.source_key,
+        action: body.action,
+        terminal: body.terminal,
+    };
+    if crate::human_actions::reconcile(services.db.pool(), &fact).await?
+        == crate::human_actions::ReconcileResult::Stale
+    {
+        return Ok(Json("stale"));
+    }
+    for event in &body.events {
+        crate::intervention_events::reconcile(
+            services.db.pool(),
+            fact.organization_id,
+            fact.tenant_id,
+            event,
+            fact.source_version as u64,
+        )
+        .await?;
+    }
+    Ok(Json("ok"))
+}
+
+#[derive(Deserialize)]
 pub struct RegisterRequest {
     pub bootstrap: String,
 }

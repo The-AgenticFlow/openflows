@@ -65,7 +65,14 @@ async fn real_redis_plan_round_trip_and_atomic_review_cycle() {
         .await
         .unwrap();
     client.config_set("maxmemory", "1").await.unwrap();
-    let failed = harness.status_set("T-1", "forge", "blocked").await;
+    let failed = harness
+        .status_set_with_reason(
+            "T-1",
+            "forge",
+            "blocked",
+            Some("external credential missing"),
+        )
+        .await;
     client.config_set("maxmemory", "0").await.unwrap();
     let error = failed.expect_err("Redis must reject a write over maxmemory");
     assert!(

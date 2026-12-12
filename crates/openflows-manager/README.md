@@ -109,6 +109,38 @@ name does not revive an old guard. Each successful operation claim increments
 its attempt count. These checks fence database updates; downstream side effects
 still require idempotent adapters and recovery in later work packages.
 
+## Human-action email delivery
+
+With a local Manager database, email defaults to capture mode. Messages are
+written as `.eml` files under `.openflows/mail-capture` (override with
+`OPENFLOWS_MAIL_CAPTURE_DIR`) and are never sent to a real recipient. The
+directory is operator-local and contains message content, so keep it private
+and clear it when no longer needed.
+
+Hosted mode requires `OPENFLOWS_MAIL_TRANSPORT=smtp`,
+`OPENFLOWS_MAIL_HOST`, `OPENFLOWS_MAIL_FROM`, and
+`OPENFLOWS_MAIL_CREDENTIALS_REF`. SMTP uses STARTTLS and verifies the server
+certificate. Set `OPENFLOWS_MAIL_PORT` (default `587`) and
+`OPENFLOWS_MAIL_USERNAME`; the secret value referenced by
+`OPENFLOWS_MAIL_CREDENTIALS_REF` is the SMTP password. Store that value through
+the configured Manager secret provider. Optional bounds are
+`OPENFLOWS_MAIL_TIMEOUT_SECS` (default `15`) and
+`OPENFLOWS_MAIL_RATE_PER_MINUTE` (default `30`). Startup rejects incomplete
+hosted configuration or credentials it cannot resolve.
+
+The mail worker claims rows from `human_notification_deliveries`, rechecks the
+recipient's active membership, account, verified contact and opt-out status,
+and holds authorization row locks until the send result is durably recorded.
+Claims reserve a global per-minute rate slot under a PostgreSQL advisory lock,
+so Manager replicas share the configured limit. Temporary errors retry with capped exponential
+backoff; permanent errors and deliveries that exhaust eight attempts become
+terminal `failed` rows. The platform operator overview reports delivery counts
+by status. Logs include delivery IDs and stable error codes only, never message
+bodies, addresses, or raw SMTP errors. To inspect failures, query
+`human_notification_deliveries` and `human_notification_attempts`; correct the
+SMTP configuration and preserve terminal delivery rows for diagnosis. A
+terminal failure never resolves or approves its associated human action.
+
 Migration 0005 upgrades databases initialized with 0001–0004 without editing
 their checksums. It enforces organization relationships and reserves tenant
 names/repositories and workspace role/slots until both desired and observed
