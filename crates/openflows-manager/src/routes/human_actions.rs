@@ -30,6 +30,22 @@ pub struct ActionRequest {
     pub status: String,
 }
 
+#[derive(sqlx::FromRow)]
+struct LockedAction {
+    ticket_id: String,
+    source: String,
+    action_kind: String,
+    artifact_key: String,
+    assignment_key: String,
+    phase: String,
+    source_version: i64,
+    revision: i64,
+    review_round: i64,
+    tested_head: Option<String>,
+    pr_number: Option<i64>,
+    status: String,
+}
+
 #[derive(Deserialize)]
 pub struct SubmitDecision {
     pub action: String,
@@ -173,20 +189,7 @@ pub async fn submit(
     if exists.is_none() {
         return Err(ManagerError::not_found("action request"));
     }
-    let row: Option<(
-        String,
-        String,
-        String,
-        String,
-        String,
-        String,
-        i64,
-        i64,
-        i64,
-        Option<String>,
-        Option<i64>,
-        String,
-    )> = sqlx::query_as(
+    let row: Option<LockedAction> = sqlx::query_as(
         "SELECT ticket_id,source,action_kind,artifact_key,assignment_key,phase,source_version,
                 revision,review_round,tested_head,pr_number,status
          FROM human_action_requests WHERE id=$1 AND tenant_id=$2 AND organization_id=$3 FOR UPDATE",
@@ -196,20 +199,20 @@ pub async fn submit(
     .bind(org.0)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((
-        ticket,
+    let Some(LockedAction {
+        ticket_id: ticket,
         source,
-        kind,
-        artifact,
-        assignment,
+        action_kind: kind,
+        artifact_key: artifact,
+        assignment_key: assignment,
         phase,
-        version,
+        source_version: version,
         revision,
-        round,
-        head,
-        pr,
+        review_round: round,
+        tested_head: head,
+        pr_number: pr,
         status,
-    )) = row
+    }) = row
     else {
         return Err(ManagerError::not_found("action request"));
     };
@@ -248,7 +251,7 @@ pub async fn submit(
         ));
     }
     let namespace = tenant.to_string();
-    let store = if let Some(url) = state.runtime_redis_url() {
+    let store = if let Some(url) = state.config.runtime_redis_url.as_deref() {
         pocketflow_core::SharedStore::new_redis_with_tenant(url, Some(namespace))
             .await
             .map_err(ManagerError::Service)?
