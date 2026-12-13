@@ -27,6 +27,7 @@ fn item(n: i32, status: SyncStatus, readiness: &str, archived: bool) -> SyncItem
         claim_token: (status == SyncStatus::Held).then(|| format!("tok-{n}")),
         readiness: Some(readiness.into()),
         archived,
+        rank: Some(n as i64),
     }
 }
 

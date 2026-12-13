@@ -145,6 +145,7 @@ pub struct SyncItem {
     /// `ready` or `paused`; a paused or archived item must not be retried.
     pub readiness: Option<String>,
     pub archived: bool,
+    pub rank: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -166,6 +167,7 @@ struct ItemClaimRow {
     readiness: String,
     archived: bool,
     progress: String,
+    rank: i64,
 }
 
 fn require_controller(scope: &RuntimeScope) -> Result<(), ManagerError> {
@@ -378,7 +380,7 @@ impl BacklogService {
             let row: Option<ItemClaimRow> = sqlx::query_as(
                 "SELECT id, claim_token, claimed_by,
                             claim_token IS NULL OR claim_expires_at < now() AS lapsed,
-                            readiness, archived_at IS NOT NULL AS archived, progress
+                            readiness, archived_at IS NOT NULL AS archived, progress, rank
                        FROM backlog_items
                       WHERE tenant_id = $1 AND issue_number = $2 FOR UPDATE",
             )
@@ -395,6 +397,7 @@ impl BacklogService {
                 readiness,
                 archived,
                 progress,
+                rank,
             }) = row
             else {
                 if enforced || !ticket.in_flight {
@@ -405,6 +408,7 @@ impl BacklogService {
                         claim_token: None,
                         readiness: None,
                         archived: false,
+                        rank: None,
                     });
                     continue;
                 }
@@ -441,6 +445,7 @@ impl BacklogService {
                     claim_token: Some(claim),
                     readiness: Some("ready".into()),
                     archived: false,
+                    rank: Some(rank),
                 });
                 continue;
             };
@@ -463,6 +468,7 @@ impl BacklogService {
                     claim_token: None,
                     readiness: Some(readiness),
                     archived,
+                    rank: Some(rank),
                 });
                 continue;
             }
@@ -491,6 +497,7 @@ impl BacklogService {
                 claim_token: keep,
                 readiness: Some(readiness),
                 archived,
+                rank: Some(rank),
             });
         }
 
@@ -506,12 +513,11 @@ impl BacklogService {
                   WHERE tenant_id = $1
                     AND NOT (issue_number = ANY($2))
                     AND claim_token IS NOT NULL
-                    AND (claimed_by = $3 OR claimed_by IS NULL OR claim_expires_at < now())
-                    AND NOT (progress = ANY($4))",
+                    AND claim_expires_at < now()
+                    AND NOT (progress = ANY($3))",
             )
             .bind(tenant_id.0)
             .bind(&mentioned)
-            .bind(scope.workspace_id.0)
             .bind(TERMINAL_PROGRESS)
             .execute(&mut *tx)
             .await?

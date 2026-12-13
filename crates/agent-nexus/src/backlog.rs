@@ -143,6 +143,8 @@ pub struct SyncItem {
     pub readiness: Option<String>,
     #[serde(default)]
     pub archived: bool,
+    #[serde(default)]
+    pub rank: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -286,6 +288,7 @@ pub fn progress_report(
             }
         }
         TicketStatus::AwaitingHuman { .. } => ("needs_input", Some("HUMAN_INPUT_REQUIRED")),
+        TicketStatus::Completed { .. } if issue_closed => ("closed_upstream", None),
         TicketStatus::Completed { .. } => {
             with_pr(&mut report, open_pr, "open");
             ("in_review", None)
@@ -388,7 +391,9 @@ pub fn apply_sync(resp: &SyncResponse, tickets: &mut Vec<Ticket>, claims: &mut C
         };
         match item.status {
             SyncStatus::Held => {
-                let rank = claims.get(&ticket.id).map_or(0, |c| c.rank);
+                let rank = item
+                    .rank
+                    .unwrap_or_else(|| claims.get(&ticket.id).map_or(0, |c| c.rank));
                 if let (Some(item_id), Some(token)) = (&item.item_id, &item.claim_token) {
                     claims.insert(
                         ticket.id.clone(),
@@ -769,16 +774,23 @@ impl NexusNode {
         match &self.runtime_control {
             Some(runtime) => {
                 let mut closed = issues.closed_among(tickets);
+                let mut titles = issues.title_map();
                 if issues.fetched && !issues.complete {
                     let listed: HashSet<u64> =
                         issues.issues.iter().map(|issue| issue.number).collect();
-                    for number in tickets.iter().filter_map(issue_number) {
+                    for number in tickets
+                        .iter()
+                        .filter(|ticket| !ticket.status.is_terminal())
+                        .filter_map(issue_number)
+                    {
                         if !listed.contains(&(number as u64)) {
                             match self.fetch_open_issue(repository, number as u64).await {
                                 Ok(None) => {
                                     closed.insert(number);
                                 }
-                                Ok(Some(_)) => {}
+                                Ok(Some((title, _))) => {
+                                    titles.insert(number, title);
+                                }
                                 Err(error) => {
                                     warn!(%error, issue = number, "Could not verify issue state");
                                     return None;
@@ -787,7 +799,6 @@ impl NexusNode {
                         }
                     }
                 }
-                let titles = issues.title_map();
                 self.hosted_backlog_sync(store, runtime, tickets, &closed, &titles)
                     .await
             }
@@ -888,6 +899,17 @@ impl NexusNode {
             };
             match found {
                 Some((title, body)) => {
+                    let ticket_id = ticket_id_for(number);
+                    if tickets
+                        .iter()
+                        .any(|ticket| ticket.id == ticket_id && ticket.status.is_terminal())
+                    {
+                        let key = config::state::full_ticket_key_flat(
+                            &ticket_id,
+                            config::state::KEY_TICKET_STATUS,
+                        );
+                        store.del(&key).await;
+                    }
                     let id = materialize(item, &title, &body, tickets, &mut claims);
                     info!(ticket_id = %id, issue = number, "Claimed backlog item");
                     eligible.insert(id);

@@ -247,7 +247,8 @@ impl BacklogService {
                  ON r.connection_id = t.connection_id
                 AND r.github_repository_id = t.github_repository_id
                 AND r.accessible = true
-              WHERE t.id = $1 AND t.organization_id = $2 AND t.desired_state <> 'deleted'",
+              WHERE t.id = $1 AND t.organization_id = $2 AND t.desired_state <> 'deleted'
+                AND c.status = 'active'",
         )
         .bind(tenant_id.0)
         .bind(org_id.0)

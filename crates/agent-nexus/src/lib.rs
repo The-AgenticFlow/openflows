@@ -5303,6 +5303,9 @@ impl Node for NexusNode {
 
         self.ensure_ci_setup_ticket(store, &mut tickets, &ci_readiness, &eligible);
 
+        if gate.is_none() {
+            store.set(backlog::KEY_BACKLOG_ELIGIBLE, json!([])).await;
+        }
         if gate.is_some() {
             self.backlog_claim(
                 store,
@@ -5380,6 +5383,23 @@ impl Node for NexusNode {
                 // provisioning here — bounded by the recovery counter — so the
                 // slot cannot stay busy-but-empty forever.
                 if slot.workspace_id.is_none() {
+                    let claims: backlog::Claims = store
+                        .get_typed(backlog::KEY_BACKLOG_CLAIMS)
+                        .await
+                        .unwrap_or_default();
+                    let issue_backed = tickets.iter().any(|ticket| {
+                        ticket.id == ticket_id && backlog::issue_number(ticket).is_some()
+                    });
+                    if self.runtime_control.is_some()
+                        && issue_backed
+                        && !claims.contains_key(ticket_id)
+                    {
+                        warn!(
+                            worker_id,
+                            ticket_id, "Skipping provisioning for an unowned backlog ticket"
+                        );
+                        continue;
+                    }
                     let attempts = self.increment_recovery_attempts(store, ticket_id).await;
                     if attempts >= Ticket::MAX_ATTEMPTS {
                         let reason = format!(
