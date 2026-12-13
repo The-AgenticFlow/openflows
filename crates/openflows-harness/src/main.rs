@@ -135,6 +135,9 @@ enum StatusAction {
     Set {
         /// Phase: planning, building, testing, review_ready, blocked
         phase: String,
+        /// Specific external prerequisite when entering blocked
+        #[arg(long)]
+        reason: Option<String>,
     },
     /// Read the current status JSON for this ticket (empty JSON if unset)
     Get,
@@ -404,9 +407,11 @@ async fn main() -> Result<()> {
             store.dispatch_read(&ticket, &role).await?;
         }
         Commands::Status {
-            action: StatusAction::Set { phase },
+            action: StatusAction::Set { phase, reason },
         } => {
-            store.status_set(&ticket, &role, &phase).await?;
+            store
+                .status_set_with_reason(&ticket, &role, &phase, reason.as_deref())
+                .await?;
         }
         Commands::Status {
             action: StatusAction::Get,

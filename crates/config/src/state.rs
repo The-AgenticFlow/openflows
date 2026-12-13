@@ -55,6 +55,8 @@ pub enum TicketStatus {
         worker_id: String,
         reason: String,
         attempts: u32,
+        #[serde(default)]
+        kind: Option<String>,
     },
 }
 

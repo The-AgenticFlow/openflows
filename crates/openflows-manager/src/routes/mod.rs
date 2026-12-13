@@ -20,9 +20,12 @@ pub mod coder_hooks;
 pub mod coder_identity;
 pub mod connections;
 pub mod device;
+pub mod email_contact;
 pub mod health;
+pub mod human_actions;
 pub mod invitations;
 pub mod local_github;
+pub mod notifications;
 pub mod operations;
 pub mod organizations;
 pub mod platform;
@@ -221,6 +224,61 @@ pub(crate) fn api_v1_routes() -> Vec<ApiRoute> {
             success: 200,
             description: None,
             router: get(auth::me),
+        },
+        ApiRoute {
+            methods: &["GET", "DELETE"],
+            path: "/me/email",
+            tag: "notifications",
+            summary: "Get or remove the signed-in user's verified email",
+            auth: Auth::Bearer,
+            is_json: true,
+            success: 200,
+            description: Some("The address comes from GitHub's verified primary email during login. DELETE opts out and clears the address."),
+            router: get(email_contact::get).delete(email_contact::remove),
+        },
+        ApiRoute {
+            methods: &["POST"],
+            path: "/me/email/enable",
+            tag: "notifications",
+            summary: "Re-enable GitHub email sync for the signed-in user",
+            auth: Auth::Bearer,
+            is_json: true,
+            success: 204,
+            description: Some("After enabling, sign in again to refresh the provider-verified address."),
+            router: post(email_contact::enable),
+        },
+        ApiRoute {
+            methods: &["GET", "PATCH"],
+            path: "/organizations/{org}/tenants/{tenant}/notifications",
+            tag: "notifications",
+            summary: "Get or update tenant notification settings",
+            auth: Auth::Bearer,
+            is_json: true,
+            success: 200,
+            description: Some("Active organization admins can select Autopilot or Hands-on and an eligible primary recipient. Omit primary_user_id to use the organization owner. The recipient is checked again at dispatch."),
+            router: get(notifications::get).patch(notifications::update),
+        },
+        ApiRoute {
+            methods: &["GET"],
+            path: "/organizations/{org}/tenants/{tenant}/human-actions/{request}",
+            tag: "human-actions",
+            summary: "View an action request",
+            auth: Auth::Bearer,
+            is_json: true,
+            success: 200,
+            description: Some("Requires current active organization admin membership."),
+            router: get(human_actions::get),
+        },
+        ApiRoute {
+            methods: &["POST"],
+            path: "/organizations/{org}/tenants/{tenant}/human-actions/{request}/decisions",
+            tag: "human-actions",
+            summary: "Answer an action request",
+            auth: Auth::Bearer,
+            is_json: true,
+            success: 200,
+            description: Some("Requires current admin membership and browser CSRF. Responses are durable advice; GitHub review and lifecycle gates remain authoritative."),
+            router: post(human_actions::submit),
         },
         ApiRoute {
             methods: &["GET"],
@@ -732,6 +790,28 @@ pub(crate) fn api_v1_routes() -> Vec<ApiRoute> {
             success: 200,
             description: Some("Authenticated by a workspace runtime credential, never a human session."),
             router: post(runtime::github_credentials),
+        },
+        ApiRoute {
+            methods: &["POST"],
+            path: "/runtime/human-actions/reconcile",
+            tag: "runtime",
+            summary: "Reconcile a committed lifecycle action",
+            auth: Auth::Bearer,
+            is_json: true,
+            success: 200,
+            description: Some("Authenticated by the tenant Nexus runtime credential."),
+            router: post(runtime::reconcile_human_action),
+        },
+        ApiRoute {
+            methods: &["GET"],
+            path: "/runtime/human-actions/decisions",
+            tag: "runtime",
+            summary: "Read tenant human decision advice",
+            auth: Auth::Bearer,
+            is_json: true,
+            success: 200,
+            description: Some("Authenticated Nexus runtime only; lifecycle and GitHub gates must be rechecked before acting."),
+            router: get(runtime::human_decisions),
         },
         ApiRoute {
             methods: &["POST"],

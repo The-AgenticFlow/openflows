@@ -47,7 +47,7 @@ echo "==> Running manager PostgreSQL integration tests (connection URL omitted)"
 # opts in with `--ignored` now that a database is available.
 (
   cd "$MANAGER_CRATE"
-  OPENFLOWS_TEST_DATABASE_URL="$TEST_DB_URL" cargo test --locked --test postgres --test http_auth --test http_org --test org_policy --test review_regressions --test http_console_reads --test http_invitation_preview --test http_operations --test http_org_provisioning -- --ignored --test-threads=4
+  OPENFLOWS_TEST_DATABASE_URL="$TEST_DB_URL" cargo test --locked --test postgres --test http_auth --test http_org --test org_policy --test review_regressions --test http_console_reads --test http_invitation_preview --test http_operations --test http_org_provisioning --test intervention_events -- --ignored --test-threads=4
   # tenant_runtime and backend_release_selection build hook URLs for the
   # runtime relay and deliver runtime secret bundles, which must both be
   # configured with writable locations. The default relay URL lives in a

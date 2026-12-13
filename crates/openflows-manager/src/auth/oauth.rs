@@ -162,6 +162,10 @@ impl LoginService {
 
         // Fetch the authenticated user and map the immutable id to an identity.
         let github_user = self.github.fetch_user(&token.access_token).await?;
+        // Fetch the provider's verified primary address while the short-lived
+        // token is available. A failed email lookup does not block sign-in;
+        // it also cannot create a contact from an unverified profile field.
+        let verified_email = self.github.fetch_verified_email(&token.access_token).await;
         let subject = github_user.id.to_string();
         let display_name = github_user
             .display_name
@@ -177,6 +181,49 @@ impl LoginService {
                 &display_name,
             )
             .await?;
+
+        let mut contact_tx = self.pool.begin().await.map_err(ManagerError::from)?;
+        sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
+            .bind(user_id.0)
+            .fetch_one(&mut *contact_tx)
+            .await
+            .map_err(ManagerError::from)?;
+        let opted_out: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM user_email_opt_outs WHERE user_id=$1)")
+                .bind(user_id.0)
+                .fetch_one(&mut *contact_tx)
+                .await
+                .map_err(ManagerError::from)?;
+        match verified_email {
+            Ok(Some(_)) if opted_out => {}
+            Ok(Some(contact)) => {
+                sqlx::query(
+                    "INSERT INTO user_email_contacts
+                       (user_id, email, provider, provider_subject, verified_at)
+                     VALUES ($1, $2, 'github', $3, now())
+                     ON CONFLICT (user_id) DO UPDATE SET
+                       email = EXCLUDED.email,
+                       provider_subject = EXCLUDED.provider_subject,
+                       verified_at = EXCLUDED.verified_at,
+                       updated_at = now()",
+                )
+                .bind(user_id.0)
+                .bind(contact.email)
+                .bind(&subject)
+                .execute(&mut *contact_tx)
+                .await
+                .map_err(ManagerError::from)?;
+            }
+            Ok(None) => {
+                sqlx::query("DELETE FROM user_email_contacts WHERE user_id = $1")
+                    .bind(user_id.0)
+                    .execute(&mut *contact_tx)
+                    .await
+                    .map_err(ManagerError::from)?;
+            }
+            Err(_) => { /* Preserve the last provider-confirmed snapshot. */ }
+        }
+        contact_tx.commit().await.map_err(ManagerError::from)?;
 
         // Discard the provider access token after ordinary login.
         drop(token);
