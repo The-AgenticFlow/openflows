@@ -260,7 +260,7 @@ pub fn progress_report(
             .or(Some(&ticket.title))
             .map(|t| truncate_bytes(t, 1024).to_string())
             .filter(|t| !t.trim().is_empty()),
-        issue_state: issue_closed.then(|| "closed".to_string()),
+        issue_state: Some(if issue_closed { "closed" } else { "open" }.to_string()),
         ..Default::default()
     };
     let with_pr = |report: &mut ProgressReport, number: Option<u64>, state: &str| {
@@ -665,7 +665,7 @@ impl NexusNode {
         tickets: &mut Vec<Ticket>,
         closed_issues: &HashSet<i32>,
         issue_titles: &HashMap<i32, String>,
-    ) -> HashSet<String> {
+    ) -> Option<HashSet<String>> {
         let mut claims: Claims = store
             .get_typed(KEY_BACKLOG_CLAIMS)
             .await
@@ -711,7 +711,7 @@ impl NexusNode {
                 Ok(r) => response.items.extend(r.items),
                 Err(error) => {
                     warn!(%error, "Backlog sync failed; no new work starts this pass");
-                    return HashSet::new();
+                    return None;
                 }
             }
         }
@@ -754,7 +754,7 @@ impl NexusNode {
             }
         }
         store.set(KEY_BACKLOG_CLAIMS, json!(claims)).await;
-        applied.eligible
+        Some(applied.eligible)
     }
 
     /// Pick this pass's dispatchable tickets: hosted controllers ask the
@@ -764,15 +764,34 @@ impl NexusNode {
         store: &SharedStore,
         tickets: &mut Vec<Ticket>,
         issues: &IssueSnapshot,
-    ) -> HashSet<String> {
+        repository: (&str, &str),
+    ) -> Option<HashSet<String>> {
         match &self.runtime_control {
             Some(runtime) => {
-                let closed = issues.closed_among(tickets);
+                let mut closed = issues.closed_among(tickets);
+                if issues.fetched && !issues.complete {
+                    let listed: HashSet<u64> =
+                        issues.issues.iter().map(|issue| issue.number).collect();
+                    for number in tickets.iter().filter_map(issue_number) {
+                        if !listed.contains(&(number as u64)) {
+                            match self.fetch_open_issue(repository, number as u64).await {
+                                Ok(None) => {
+                                    closed.insert(number);
+                                }
+                                Ok(Some(_)) => {}
+                                Err(error) => {
+                                    warn!(%error, issue = number, "Could not verify issue state");
+                                    return None;
+                                }
+                            }
+                        }
+                    }
+                }
                 let titles = issues.title_map();
                 self.hosted_backlog_sync(store, runtime, tickets, &closed, &titles)
                     .await
             }
-            None => issues.labeled_eligible(tickets),
+            None => Some(issues.labeled_eligible(tickets)),
         }
     }
 

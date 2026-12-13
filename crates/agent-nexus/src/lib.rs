@@ -5285,7 +5285,10 @@ impl Node for NexusNode {
         // The backlog gate: only tickets a person chose may start (see
         // `backlog`). Hosted controllers ask the Manager; local runs use the
         // ready label.
-        let mut eligible = self.backlog_gate(store, &mut tickets, &issues).await;
+        let gate = self
+            .backlog_gate(store, &mut tickets, &issues, (&owner, &repo_name))
+            .await;
+        let mut eligible = gate.clone().unwrap_or_default();
 
         if matches!(ci_readiness, CiReadiness::Ready) {
             let removed = Self::remove_stale_ci_setup_tickets(&mut tickets);
@@ -5300,15 +5303,17 @@ impl Node for NexusNode {
 
         self.ensure_ci_setup_ticket(store, &mut tickets, &ci_readiness, &eligible);
 
-        self.backlog_claim(
-            store,
-            &mut tickets,
-            &mut eligible,
-            &ci_readiness,
-            &issues,
-            (&owner, &repo_name),
-        )
-        .await;
+        if gate.is_some() {
+            self.backlog_claim(
+                store,
+                &mut tickets,
+                &mut eligible,
+                &ci_readiness,
+                &issues,
+                (&owner, &repo_name),
+            )
+            .await;
+        }
 
         Self::prioritize_ci_first(&mut tickets);
 
