@@ -290,7 +290,7 @@ of_install_artifact_bundle() {
     if command -v openflows-runtime >/dev/null 2>&1; then
         mkdir -p "$ASSETS_DIR"
         of_log "Installing role assets for ${OF_ROLE:-unknown} via openflows-runtime install"
-        if ! OPENFLOWS_ROLE="${OF_ROLE:-}" openflows-runtime install; then
+        if ! OF_HOME="$OF_HOME" OPENFLOWS_ROLE="${OF_ROLE:-}" openflows-runtime install; then
             of_fatal "cannot install the workspace artifact bundle"
         fi
     elif of_hosted; then
