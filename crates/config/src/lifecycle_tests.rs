@@ -420,7 +420,10 @@ fn full_flow_requires_a2a_sentinel_testing_and_human_pr_review() {
     }
     decide(&mut s, "sentinel", Phase::Testing, true);
     assert_eq!(s.phase, Phase::Submit);
-    assert!(s.test_human.is_none(), "human testing review is deferred");
+    assert!(
+        s.test_human.is_none(),
+        "human testing review is off by default"
+    );
     run(&mut s, "forge", Event::Pr { number: 42 });
     decide(&mut s, "sentinel", Phase::Submit, true);
     assert!(!s.merge_ready("abc"));
@@ -832,4 +835,76 @@ fn unbound_legacy_delivery_cannot_authorize_merge() {
     assert!(migrated.pr_delivery.is_none());
     assert!(!migrated.merge_ready("abc"));
     assert!(migrated.pr_decision.is_none());
+}
+
+fn testing_with_verification(require_human: bool) -> Lifecycle {
+    let mut s = building();
+    s.require_human_testing = require_human;
+    run(
+        &mut s,
+        "forge",
+        Event::Move {
+            phase: Phase::Testing,
+            head: Some("candidate".into()),
+        },
+    );
+    run(
+        &mut s,
+        "sentinel",
+        Event::Verified {
+            head: "candidate".into(),
+            task: "task-1".into(),
+        },
+    );
+    s
+}
+
+#[test]
+fn required_human_testing_gate_holds_sentinel_approval_until_a_human_approves() {
+    let mut s = testing_with_verification(true);
+    decide(&mut s, "sentinel", Phase::Testing, true);
+    assert_eq!(
+        s.phase,
+        Phase::Testing,
+        "SENTINEL alone must not reach submit"
+    );
+    assert!(s.test_decision.as_ref().is_some_and(|d| d.approved));
+    assert!(s
+        .apply(
+            "forge",
+            Event::Move {
+                phase: Phase::Submit,
+                head: None
+            },
+            1
+        )
+        .is_err());
+
+    decide(&mut s, "human", Phase::Testing, true);
+    assert_eq!(s.phase, Phase::Submit);
+}
+
+#[test]
+fn required_human_testing_gate_accepts_human_before_sentinel() {
+    let mut s = testing_with_verification(true);
+    decide(&mut s, "human", Phase::Testing, true);
+    assert_eq!(s.phase, Phase::Testing);
+    decide(&mut s, "sentinel", Phase::Testing, true);
+    assert_eq!(s.phase, Phase::Submit);
+}
+
+#[test]
+fn required_human_testing_gate_rejection_returns_to_building() {
+    let mut s = testing_with_verification(true);
+    decide(&mut s, "sentinel", Phase::Testing, true);
+    decide(&mut s, "human", Phase::Testing, false);
+    assert_eq!(s.phase, Phase::Building);
+    assert!(s.test_decision.is_none() && s.test_human.is_none());
+}
+
+#[test]
+fn optional_human_testing_gate_does_not_block_sentinel_approval() {
+    let mut s = testing_with_verification(false);
+    decide(&mut s, "sentinel", Phase::Testing, true);
+    assert_eq!(s.phase, Phase::Submit);
 }

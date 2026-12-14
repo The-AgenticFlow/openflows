@@ -2366,9 +2366,8 @@ Use `openflows-harness` for all coordination:
                         lifecycle.plan_decision.as_ref().is_some_and(|d| d.approved)
                     };
                     if reviewed {
-                        // TODO(human-testing-review): add a human testing gate here
-                        // when implemented. SENTINEL approval is sufficient for now.
-                        // Preserve the decision; do not spawn another reviewer.
+                        // Preserve the decision; do not spawn another reviewer. In
+                        // testing, submit notifies FORGE once the human decides.
                         let key = format!(
                             "ticket:{}:gate_notified:{}:{}:{}",
                             ticket.id,
@@ -2376,7 +2375,7 @@ Use `openflows-harness` for all coordination:
                             lifecycle.revision,
                             lifecycle.review_round
                         );
-                        if store.get(&key).await.is_none() {
+                        if !testing && store.get(&key).await.is_none() {
                             if let Some(chat) = store
                                 .get_typed::<String>(&full_ticket_key(
                                     &ticket.id,
@@ -2385,11 +2384,8 @@ Use `openflows-harness` for all coordination:
                                 ))
                                 .await
                             {
-                                let prompt = if testing {
-                                    "Testing review gates passed. Read `openflows-harness status get`; proceed only in submit. Push the assigned branch. If no PR is recorded, run `openflows-harness pr create --repo OWNER/REPO --base BASE --head BRANCH --title TITLE --body BODY` with a descriptive Markdown body; it creates/finds and records the PR. Use the task's target base or repository default. If a PR is already recorded, update its branch. Wait for PR review and human approval.".to_string()
-                                } else {
-                                    "Review gates passed. Run `openflows-harness status set building`. Read status get for the approved revision and head.".to_string()
-                                };
+                                let prompt =
+                                    "Review gates passed. Run `openflows-harness status set building`. Read status get for the approved revision and head.".to_string();
                                 if client
                                     .send_chat_message(
                                         &chat,
@@ -3231,11 +3227,11 @@ Use `openflows-harness` for all coordination:
                             .is_some_and(|decision| decision.approved)
                     };
                     if approved {
-                        let prompt = if testing {
-                            "Testing review gates passed. Read `openflows-harness status get`; proceed only in submit. Push the assigned branch. If no PR is recorded, run `openflows-harness pr create --repo OWNER/REPO --base BASE --head BRANCH --title TITLE --body BODY` with a descriptive Markdown body; it creates/finds and records the PR. Use the task's target base or repository default. If a PR is already recorded, update its branch."
-                        } else {
-                            "Plan review passed. Run `openflows-harness status set building`, read the approved revision with `openflows-harness status get`, and continue implementation."
-                        };
+                        if testing {
+                            // A human decision may still be pending; submit notifies FORGE.
+                            continue;
+                        }
+                        let prompt = "Plan review passed. Run `openflows-harness status set building`, read the approved revision with `openflows-harness status get`, and continue implementation.";
                         let key = format!(
                             "gate:{}:{}:{}:{}",
                             lifecycle.phase.as_str(),
