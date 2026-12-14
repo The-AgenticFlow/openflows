@@ -491,6 +491,34 @@ async fn concurrent_submission_is_single_and_stale_head_is_rejected() {
         .bind(&chat_id).bind(format!("human-decision:{decision_id}"))
         .fetch_one(db.pool()).await.unwrap();
     assert!(receipt);
+
+    // Upgrade from a Manager that sent to Coder before this attempt table
+    // existed. The marker is still past the first history page.
+    sqlx::query("UPDATE runtime_chat_send_cutover SET activated_at=now()+interval '1 hour'")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM runtime_chat_send_attempts WHERE coder_chat_id=$1")
+        .bind(&chat_id)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM runtime_chat_messages WHERE coder_chat_id=$1")
+        .bind(&chat_id)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE human_action_handoffs SET status='pending',retry_at=now() WHERE request_id=$1",
+    )
+    .bind(blocker_request)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    assert!(openflows_manager::human_handoffs::deliver_one(&state)
+        .await
+        .unwrap());
+    assert_eq!(*mock.posts.lock().unwrap(), 1);
     mock_server.abort();
     for (key, value) in [
         ("CODER_URL", original_coder_url),

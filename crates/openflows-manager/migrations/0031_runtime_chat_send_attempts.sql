@@ -6,3 +6,11 @@ CREATE TABLE runtime_chat_send_attempts (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (coder_chat_id, message_key)
 );
+
+-- Preserve the boundary for messages the previous Manager could have sent
+-- without leaving a receipt or an attempt record.
+CREATE TABLE runtime_chat_send_cutover (
+    singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+    activated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+INSERT INTO runtime_chat_send_cutover(singleton) VALUES (TRUE);

@@ -90,12 +90,45 @@ pub(crate) async fn send_once(
     }
 
     let marker = crate::routes::runtime::chat_delivery_marker(chat, key);
-    if attempted {
+    let legacy_decision = if !attempted {
+        if let Some(decision) = key
+            .strip_prefix("human-decision:")
+            .and_then(|id| Uuid::parse_str(id).ok())
+        {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(
+                    SELECT 1 FROM human_action_decisions d
+                    CROSS JOIN runtime_chat_send_cutover c
+                    WHERE d.id=$1 AND d.created_at < c.activated_at
+                )",
+            )
+            .bind(decision)
+            .fetch_one(&mut **tx)
+            .await?
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    let legacy_chat = if !attempted && !legacy_decision {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT rc.created_at < c.activated_at
+             FROM runtime_chats rc CROSS JOIN runtime_chat_send_cutover c
+             WHERE rc.coder_chat_id=$1",
+        )
+        .bind(chat)
+        .fetch_one(&mut **tx)
+        .await?
+    } else {
+        false
+    };
+    if attempted || legacy_decision || legacy_chat {
         let recent = coder.get_chat_messages(chat, 200).await?;
         if recent
             .iter()
             .any(|message| crate::routes::runtime::chat_message_contains_marker(message, &marker))
-            || find_prior_delivery(coder, chat, &marker).await?
+            || (attempted || legacy_decision) && find_prior_delivery(coder, chat, &marker).await?
         {
             sqlx::query(
                 "INSERT INTO runtime_chat_messages(coder_chat_id,message_key)
