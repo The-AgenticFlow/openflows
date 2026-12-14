@@ -619,8 +619,21 @@ async fn restarted_controller_reasserts_and_strangers_lose_claims() {
         .await;
     assert_eq!(back["items"][0]["status"], "held");
 
-    // A complete sync that omits #5 hands it back to the queue.
+    // An older complete snapshot must preserve a live claim it does not mention.
     let token = back["items"][0]["claim_token"].as_str().unwrap();
+    let (_, stale) = ctx
+        .sync(
+            &ctx.nexus,
+            json!({"complete": true, "tickets": [sync_ticket(4, Some(token), true, report.clone())]}),
+        )
+        .await;
+    assert_eq!(stale["requeued"], 0);
+
+    // Once #5's lease expires, a complete sync can recover it.
+    sqlx::query("UPDATE backlog_items SET claim_expires_at = now() - interval '1 minute' WHERE issue_number = 5")
+        .execute(&ctx.pool)
+        .await
+        .unwrap();
     let (_, full) = ctx
         .sync(
             &ctx.nexus,

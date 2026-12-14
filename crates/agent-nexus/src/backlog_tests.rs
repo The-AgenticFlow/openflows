@@ -69,6 +69,12 @@ fn progress_follows_the_ticket_and_github_lifecycle() {
         (review.progress.as_str(), review.pr_number),
         ("in_review", Some(9))
     );
+    let completed = TicketStatus::Completed {
+        worker_id: worker(),
+        outcome: "pr_opened".into(),
+    };
+    assert_eq!(p(completed.clone(), Some(9), true).progress, "in_review");
+    assert_eq!(p(completed, None, true).progress, "closed_upstream");
     let merged = p(
         TicketStatus::Merged {
             worker_id: worker(),

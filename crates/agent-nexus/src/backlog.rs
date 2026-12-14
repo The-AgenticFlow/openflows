@@ -288,7 +288,9 @@ pub fn progress_report(
             }
         }
         TicketStatus::AwaitingHuman { .. } => ("needs_input", Some("HUMAN_INPUT_REQUIRED")),
-        TicketStatus::Completed { .. } if issue_closed => ("closed_upstream", None),
+        TicketStatus::Completed { .. } if issue_closed && open_pr.is_none() => {
+            ("closed_upstream", None)
+        }
         TicketStatus::Completed { .. } => {
             with_pr(&mut report, open_pr, "open");
             ("in_review", None)
