@@ -23,7 +23,7 @@ url = { workspace = true }
 
 # A2A relay HTTP server
 axum = { version = "0.8", features = ["http1"] }
-uuid = { version = "1.0", features = ["v4"] }
+uuid = { workspace = true }
 chrono = { version = "0.4", features = ["serde"] }
 tokio-stream = { workspace = true, features = ["sync"] }
 futures = { workspace = true }

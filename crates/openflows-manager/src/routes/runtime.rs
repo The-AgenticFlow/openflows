@@ -313,7 +313,7 @@ pub async fn github_credentials(
 
 /// Authenticate a request as a workspace runtime principal and resolve its full
 /// scope. Rejects human credentials (browser cookies / CLI tokens).
-async fn authenticate_runtime(
+pub(crate) async fn authenticate_runtime(
     services: &crate::server::ManagerServices,
     headers: &HeaderMap,
 ) -> Result<crate::runtime::RuntimeScope, ManagerError> {

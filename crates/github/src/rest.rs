@@ -18,6 +18,8 @@ use tokio::time::sleep;
 use tracing::{debug, info, warn};
 
 pub(crate) mod docs;
+mod issues;
+pub use issues::{GitHubIssueResponse, GitHubLabel};
 const MAX_RETRIES: u32 = 3;
 const RETRY_BASE_DELAY: Duration = Duration::from_secs(1);
 
@@ -893,18 +895,6 @@ impl GithubRestClient {
         Ok(pr.number)
     }
 
-    pub async fn list_open_issues(
-        &self,
-        owner: &str,
-        repo: &str,
-    ) -> Result<Vec<GitHubIssueResponse>> {
-        let url = format!(
-            "{}/repos/{}/{}/issues?state=open&per_page=100",
-            self.api_base, owner, repo
-        );
-        self.get_json(&url).await
-    }
-
     /// Get the authenticated user's login name using the current token.
     /// Calls GET /user and returns the "login" field.
     pub async fn get_authenticated_user_login(&self) -> Result<String> {
@@ -1526,15 +1516,6 @@ struct MergeResponse {
 #[derive(Deserialize)]
 struct ContentEntry {
     name: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct GitHubIssueResponse {
-    pub number: u64,
-    pub title: String,
-    pub body: Option<String>,
-    pub html_url: String,
-    pub pull_request: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
