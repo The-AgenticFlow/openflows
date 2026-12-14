@@ -24,6 +24,7 @@ pub mod device;
 pub mod email_contact;
 pub mod health;
 pub mod human_actions;
+pub mod human_decisions;
 pub mod invitations;
 pub mod local_github;
 pub mod notifications;
@@ -812,7 +813,7 @@ pub(crate) fn api_v1_routes() -> Vec<ApiRoute> {
             is_json: true,
             success: 200,
             description: Some("Authenticated Nexus runtime only; lifecycle and GitHub gates must be rechecked before acting."),
-            router: get(runtime::human_decisions),
+            router: get(human_decisions::human_decisions),
         },
         ApiRoute {
             methods: &["POST"],
@@ -823,7 +824,7 @@ pub(crate) fn api_v1_routes() -> Vec<ApiRoute> {
             is_json: true,
             success: 200,
             description: Some("Authenticated Nexus runtime only."),
-            router: post(runtime::acknowledge_human_decisions),
+            router: post(human_decisions::acknowledge_human_decisions),
         },
         ApiRoute {
             methods: &["POST"],

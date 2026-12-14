@@ -4,6 +4,18 @@ use crate::error::ManagerError;
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
+#[derive(sqlx::FromRow)]
+struct PendingHandoff {
+    decision_id: Uuid,
+    request_id: Uuid,
+    organization_id: Uuid,
+    tenant_id: Uuid,
+    ticket_id: String,
+    role: String,
+    action: String,
+    guidance: String,
+}
+
 pub(crate) async fn find_prior_delivery(
     coder: &coder_client::CoderClient,
     chat: &str,
@@ -98,7 +110,7 @@ pub async fn deliver_one(state: &crate::server::AppState) -> Result<bool, Manage
         .services()
         .ok_or_else(|| ManagerError::api("SERVICE_UNAVAILABLE", "service unavailable"))?;
     let mut tx = services.db.pool().begin().await?;
-    let row: Option<(Uuid, Uuid, Uuid, Uuid, String, String, String, String)> = sqlx::query_as(
+    let row: Option<PendingHandoff> = sqlx::query_as(
         "SELECT h.decision_id,h.request_id,h.organization_id,h.tenant_id,h.ticket_id,h.role,h.action,h.guidance
            FROM human_action_handoffs h
           WHERE h.status IN ('pending','failed') AND h.role <> 'nexus'
@@ -107,7 +119,16 @@ pub async fn deliver_one(state: &crate::server::AppState) -> Result<bool, Manage
     )
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((decision, request, organization, tenant, ticket, role, action, guidance)) = row
+    let Some(PendingHandoff {
+        decision_id: decision,
+        request_id: request,
+        organization_id: organization,
+        tenant_id: tenant,
+        ticket_id: ticket,
+        role,
+        action,
+        guidance,
+    }) = row
     else {
         return Ok(false);
     };
@@ -256,4 +277,13 @@ pub async fn deliver_one(state: &crate::server::AppState) -> Result<bool, Manage
     }
     tx.commit().await?;
     Ok(true)
+}
+
+pub async fn run_forever(state: crate::server::AppState) -> Result<(), ManagerError> {
+    loop {
+        if let Err(error) = deliver_one(&state).await {
+            tracing::warn!(%error, "Human handoff reconciliation failed");
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    }
 }
