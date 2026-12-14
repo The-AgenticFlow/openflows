@@ -680,69 +680,25 @@ pub async fn send_chat_message(
     let coder_url = std::env::var("CODER_URL")
         .map_err(|_| ManagerError::Config("CODER_URL is required".into()))?;
     let coder = coder_client::CoderClient::new(&coder_url, token.trim());
-    let delivery_marker = chat_delivery_marker(&chat, &body.message_key);
-    let already_received = coder
-        .get_chat_messages(&chat, 200)
-        .await
-        .map_err(|error| {
-            tracing::warn!(%error, chat_id=%chat, "Coder Chat delivery reconciliation failed");
-            ManagerError::api(
-                "CODER_CHAT_UNAVAILABLE",
-                "Coder could not reconcile the worker Chat",
-            )
-            .retryable(true)
-        })?
-        .iter()
-        .any(|message| chat_message_contains_marker(message, &delivery_marker));
-    let already_received = if already_received {
-        true
-    } else {
-        crate::human_handoffs::find_prior_delivery(&coder, &chat, &delivery_marker)
-            .await
-            .map_err(|error| {
-                tracing::warn!(%error, chat_id=%chat, "Coder Chat history reconciliation failed");
-                ManagerError::api(
-                    "CODER_CHAT_UNAVAILABLE",
-                    "Coder could not reconcile the worker Chat",
-                )
-                .retryable(true)
-            })?
-    };
-    if already_received {
-        sqlx::query(
-            "INSERT INTO runtime_chat_messages(coder_chat_id,message_key) VALUES($1,$2)
-             ON CONFLICT DO NOTHING",
+    let duplicate = crate::human_handoffs::send_once(
+        &mut tx,
+        services.db.pool(),
+        &coder,
+        &chat,
+        &body.message_key,
+        &body.prompt,
+    )
+    .await
+    .map_err(|error| {
+        tracing::warn!(%error, chat_id=%chat, "Coder Chat follow-up failed");
+        ManagerError::api(
+            "CODER_CHAT_UNAVAILABLE",
+            "Coder could not message the worker Chat",
         )
-        .bind(&chat)
-        .bind(&body.message_key)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        return Ok(Json(serde_json::json!({"queued":false,"duplicate":true})).into_response());
-    }
-
-    let delivery_prompt = format!("{}\n\n{}", body.prompt.trim_end(), delivery_marker);
-    coder
-        .send_chat_message(
-            &chat,
-            vec![coder_client::types::ChatInputPart::text(delivery_prompt)],
-        )
-        .await
-        .map_err(|error| {
-            tracing::warn!(%error, chat_id=%chat, "Coder Chat follow-up failed");
-            ManagerError::api(
-                "CODER_CHAT_UNAVAILABLE",
-                "Coder could not message the worker Chat",
-            )
-            .retryable(true)
-        })?;
-    sqlx::query("INSERT INTO runtime_chat_messages(coder_chat_id,message_key) VALUES($1,$2)")
-        .bind(&chat)
-        .bind(&body.message_key)
-        .execute(&mut *tx)
-        .await?;
+        .retryable(true)
+    })?;
     tx.commit().await?;
-    Ok(Json(serde_json::json!({"queued":true,"duplicate":false})).into_response())
+    Ok(Json(serde_json::json!({"queued":!duplicate,"duplicate":duplicate})).into_response())
 }
 
 pub async fn get_workspace(

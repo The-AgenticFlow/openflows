@@ -1,7 +1,10 @@
 mod common;
 
 use axum::body::{to_bytes, Body};
+use axum::extract::{Query, State};
 use axum::http::{header, Request, StatusCode};
+use axum::routing::get;
+use axum::{Json, Router};
 use common::{
     insert_connection, insert_organization_with_owner, insert_repository, insert_running_tenant,
     TestDb,
@@ -9,8 +12,48 @@ use common::{
 use openflows_manager::human_actions::{reconcile, CurrentAction, ObservedFact};
 use openflows_manager::id::{OrganizationId, TenantId};
 use pocketflow_core::SharedStore;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
+
+#[derive(Default)]
+struct MockCoder {
+    messages: Mutex<Vec<serde_json::Value>>,
+    posts: Mutex<usize>,
+}
+
+async fn mock_coder_messages(
+    State(mock): State<Arc<MockCoder>>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Json<serde_json::Value> {
+    let messages = mock.messages.lock().unwrap();
+    let page: Vec<_> = if let Some(after) = query.get("after_id") {
+        let after = after.parse::<u64>().unwrap_or(0);
+        messages
+            .iter()
+            .filter(|message| message["id"].as_u64().unwrap_or(0) > after)
+            .take(200)
+            .cloned()
+            .collect()
+    } else {
+        messages.iter().rev().take(200).cloned().collect()
+    };
+    Json(serde_json::json!({"messages":page}))
+}
+
+async fn mock_coder_send(
+    State(mock): State<Arc<MockCoder>>,
+    Json(body): Json<serde_json::Value>,
+) -> Json<serde_json::Value> {
+    let mut messages = mock.messages.lock().unwrap();
+    let message = serde_json::json!({
+        "id": messages.len() + 1,
+        "role": "user",
+        "content": body["content"],
+    });
+    messages.push(message.clone());
+    *mock.posts.lock().unwrap() += 1;
+    Json(serde_json::json!({"message":message}))
+}
 
 fn post(path: &str, token: &str, body: &str) -> Request<Body> {
     Request::builder()
@@ -232,7 +275,7 @@ async fn concurrent_submission_is_single_and_stale_head_is_rejected() {
     let blocked = config::lifecycle::Lifecycle {
         phase: config::lifecycle::Phase::Blocked,
         version: 12,
-        role: "forge".into(),
+        role: "sentinel".into(),
         revision: 2,
         review_round: 3,
         head: Some("abc".into()),
@@ -323,12 +366,13 @@ async fn concurrent_submission_is_single_and_stale_head_is_rejected() {
     .execute(db.pool())
     .await
     .unwrap();
+    let chat_id = uuid::Uuid::new_v4().to_string();
     sqlx::query(
         "INSERT INTO runtime_chats(workspace_id,ticket_id,coder_workspace_id,coder_chat_id)
          VALUES ($1,'ticket-1','superseded',$2)",
     )
     .bind(workspace)
-    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(&chat_id)
     .execute(db.pool())
     .await
     .unwrap();
@@ -347,12 +391,53 @@ async fn concurrent_submission_is_single_and_stale_head_is_rejected() {
             .await
             .unwrap();
     assert_eq!(attempts, 2);
-    let advanced = config::lifecycle::Lifecycle {
-        version: 13,
-        ..blocked
-    };
-    store
-        .set_typed("ticket:ticket-1:status", &advanced)
+    // A valid current worker must receive the response exactly once. Simulate
+    // an interrupted receipt commit and place the marker past the first page.
+    let mock = Arc::new(MockCoder::default());
+    let coder = Router::new()
+        .route(
+            "/api/v2/users/me",
+            get(|| async { Json(serde_json::json!({"id":"owner-coder"})) }),
+        )
+        .route(
+            "/api/v2/chats/{chat}/messages",
+            get(mock_coder_messages).post(mock_coder_send),
+        )
+        .with_state(mock.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let coder_url = format!("http://{}", listener.local_addr().unwrap());
+    let mock_server = tokio::spawn(async move { axum::serve(listener, coder).await.unwrap() });
+    let original_coder_url = std::env::var_os("CODER_URL");
+    let original_local = std::env::var_os("OPENFLOWS_CONNECTED_LOCAL_ENABLED");
+    let original_token_ref = std::env::var_os("OPENFLOWS_CODER_OPERATOR_TOKEN_REF");
+    std::env::set_var("CODER_URL", &coder_url);
+    std::env::set_var("OPENFLOWS_CONNECTED_LOCAL_ENABLED", "true");
+    std::env::set_var(
+        "OPENFLOWS_CODER_OPERATOR_TOKEN_REF",
+        "human-response-test-token",
+    );
+    services
+        .secret_provider
+        .put("human-response-test-token", b"token")
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO coder_user_links(user_id,coder_url,coder_user_id) VALUES($1,$2,'owner-coder')",
+    )
+    .bind(owner.0)
+    .bind(&coder_url)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    sqlx::query("UPDATE runtime_chats SET coder_workspace_id='replacement' WHERE coder_chat_id=$1")
+        .bind(&chat_id)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE tenants SET owner_user_id=$2 WHERE id=$1")
+        .bind(tenant)
+        .bind(owner.0)
+        .execute(db.pool())
         .await
         .unwrap();
     sqlx::query("UPDATE human_action_handoffs SET retry_at=now() WHERE request_id=$1")
@@ -363,6 +448,79 @@ async fn concurrent_submission_is_single_and_stale_head_is_rejected() {
     assert!(openflows_manager::human_handoffs::deliver_one(&state)
         .await
         .unwrap());
+    let delivered: String =
+        sqlx::query_scalar("SELECT status FROM human_action_handoffs WHERE request_id=$1")
+            .bind(blocker_request)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(delivered, "delivered");
+    assert_eq!(*mock.posts.lock().unwrap(), 1);
+
+    let decision_id: uuid::Uuid =
+        sqlx::query_scalar("SELECT decision_id FROM human_action_handoffs WHERE request_id=$1")
+            .bind(blocker_request)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    for id in 2..=201 {
+        mock.messages.lock().unwrap().push(serde_json::json!({
+            "id":id,"role":"assistant","content":[{"type":"text","text":"later message"}]
+        }));
+    }
+    assert!(mock.messages.lock().unwrap()[0]["content"]
+        .to_string()
+        .contains("openflows-delivery"));
+    sqlx::query("DELETE FROM runtime_chat_messages WHERE coder_chat_id=$1")
+        .bind(&chat_id)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE human_action_handoffs SET status='pending',retry_at=now() WHERE request_id=$1",
+    )
+    .bind(blocker_request)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    assert!(openflows_manager::human_handoffs::deliver_one(&state)
+        .await
+        .unwrap());
+    assert_eq!(*mock.posts.lock().unwrap(), 1);
+    let receipt: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM runtime_chat_messages WHERE coder_chat_id=$1 AND message_key=$2)")
+        .bind(&chat_id).bind(format!("human-decision:{decision_id}"))
+        .fetch_one(db.pool()).await.unwrap();
+    assert!(receipt);
+    mock_server.abort();
+    for (key, value) in [
+        ("CODER_URL", original_coder_url),
+        ("OPENFLOWS_CONNECTED_LOCAL_ENABLED", original_local),
+        ("OPENFLOWS_CODER_OPERATOR_TOKEN_REF", original_token_ref),
+    ] {
+        if let Some(value) = value {
+            std::env::set_var(key, value);
+        } else {
+            std::env::remove_var(key);
+        }
+    }
+    let advanced = config::lifecycle::Lifecycle {
+        version: 13,
+        ..blocked
+    };
+    store
+        .set_typed("ticket:ticket-1:status", &advanced)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE human_action_handoffs SET status='pending',retry_at=now() WHERE request_id=$1",
+    )
+    .bind(blocker_request)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    assert!(openflows_manager::human_handoffs::deliver_one(&state)
+        .await
+        .unwrap());
     let status: String =
         sqlx::query_scalar("SELECT status FROM human_action_handoffs WHERE request_id=$1")
             .bind(blocker_request)
@@ -370,6 +528,34 @@ async fn concurrent_submission_is_single_and_stale_head_is_rejected() {
             .await
             .unwrap();
     assert_eq!(status, "superseded");
+
+    store
+        .set(
+            "ticket:ticket-1:status",
+            serde_json::json!({"invalid":"lifecycle"}),
+        )
+        .await;
+    sqlx::query(
+        "UPDATE human_action_handoffs SET status='pending',retry_at=now() WHERE request_id=$1",
+    )
+    .bind(blocker_request)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    assert!(openflows_manager::human_handoffs::deliver_one(&state)
+        .await
+        .unwrap());
+    let (status, error, delayed): (String, String, bool) = sqlx::query_as(
+        "SELECT status,last_error,retry_at > now() FROM human_action_handoffs WHERE request_id=$1",
+    )
+    .bind(blocker_request)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        (status.as_str(), error.as_str(), delayed),
+        ("pending", "state_unavailable", true)
+    );
 
     sqlx::query("DROP TABLE human_action_handoffs")
         .execute(db.pool())

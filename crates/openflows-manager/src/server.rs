@@ -1182,7 +1182,7 @@ pub async fn serve(
         result = async { server.await } => result?,
         result = connection_loop => result?,
         result = mail_loop => result?,
-        result = crate::human_handoffs::run_forever(state) => result?,
+        result = crate::human_handoffs::run_forever(state.clone()) => result?,
         result = org_provision_loop => result?,
         result = promotion_loop => result?,
         result = provisioner_recovery_loop => result?,

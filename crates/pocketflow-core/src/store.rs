@@ -501,6 +501,16 @@ impl SharedStore {
         serde_json::from_value(v).ok()
     }
 
+    /// Typed read that preserves backend and decoding errors for callers that
+    /// must distinguish an absent key from an unavailable or malformed value.
+    pub async fn read_typed<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
+        self.read_record(&self.ns_key(key), "typed GET")
+            .await?
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(Into::into)
+    }
+
     /// Typed set — serialises T to JSON Value.
     pub async fn set_typed<T: Serialize>(&self, key: &str, value: &T) -> Result<()> {
         let v = serde_json::to_value(value)?;
@@ -663,6 +673,19 @@ impl SharedStore {
 mod lifecycle_tests {
     use super::*;
     use config::lifecycle::{Event, Phase};
+    #[tokio::test]
+    async fn strict_typed_read_distinguishes_missing_and_malformed_state() {
+        let store = SharedStore::new_in_memory();
+        assert!(store
+            .read_typed::<Vec<String>>("tickets")
+            .await
+            .unwrap()
+            .is_none());
+        store
+            .set("tickets", serde_json::json!({"unexpected":"shape"}))
+            .await;
+        assert!(store.read_typed::<Vec<String>>("tickets").await.is_err());
+    }
     #[tokio::test]
     async fn competing_updates_cannot_both_commit() {
         let store = SharedStore::new_in_memory();

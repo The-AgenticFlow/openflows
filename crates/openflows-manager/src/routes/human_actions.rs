@@ -357,7 +357,11 @@ pub async fn submit(
     sqlx::query("UPDATE human_action_requests SET status='resolved',decision_id=$2,closed_at=now(),updated_at=now() WHERE id=$1")
         .bind(request).bind(id).execute(&mut *tx).await?;
     let handoff_role = if body.action == "answer" {
-        responsible_role.as_str()
+        if source == "lifecycle" && phase == "blocked" {
+            "forge"
+        } else {
+            responsible_role.as_str()
+        }
     } else {
         "nexus"
     };
