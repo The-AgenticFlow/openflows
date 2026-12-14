@@ -38,6 +38,8 @@ pub struct HumanDecisionAdvice {
     pub review_round: i64,
     pub tested_head: Option<String>,
     pub pr_number: Option<i64>,
+    pub managed_handoff: bool,
+    pub legacy_answer_handoff: bool,
 }
 
 /// Tenant-scoped advice for Nexus. Consumers must revalidate the lifecycle
@@ -59,10 +61,14 @@ pub async fn human_decisions(
     }
     let rows = sqlx::query_as::<_, HumanDecisionAdvice>(
         "SELECT d.id,d.request_id,r.source,r.action_kind,d.action,d.rationale,d.artifact_key,
-                r.source_version,r.phase,r.revision,r.review_round,r.tested_head,r.pr_number
+                r.source_version,r.phase,r.revision,r.review_round,r.tested_head,r.pr_number,
+                (h.decision_id IS NOT NULL) AS managed_handoff,
+                COALESCE(h.role='nexus' AND d.action='answer',false) AS legacy_answer_handoff
          FROM human_action_decisions d JOIN human_action_requests r ON r.id=d.request_id
+         LEFT JOIN human_action_handoffs h ON h.decision_id=d.id
          WHERE d.organization_id=$1 AND d.tenant_id=$2 AND r.ticket_id=$3
-         ORDER BY d.created_at DESC,d.id DESC LIMIT 100",
+         ORDER BY COALESCE(h.role='nexus' AND h.status IN ('pending','failed'),false) DESC,
+                  d.created_at DESC,d.id DESC LIMIT 100",
     )
     .bind(scope.organization_id.0)
     .bind(scope.tenant_id.0)
@@ -70,6 +76,44 @@ pub async fn human_decisions(
     .fetch_all(services.db.pool())
     .await?;
     Ok(Json(rows))
+}
+
+#[derive(Deserialize)]
+pub struct AcknowledgeHumanDecisions {
+    pub ticket_id: String,
+    pub decision_ids: Vec<Uuid>,
+}
+
+pub async fn acknowledge_human_decisions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<AcknowledgeHumanDecisions>,
+) -> Result<Json<&'static str>, ManagerError> {
+    let services = state
+        .services()
+        .ok_or_else(|| ManagerError::api("SERVICE_UNAVAILABLE", "service unavailable"))?;
+    let scope = authenticate_runtime(services, &headers).await?;
+    if scope.workspace_role != "nexus"
+        || body.ticket_id.is_empty()
+        || body.ticket_id.len() > 256
+        || body.decision_ids.len() > 100
+    {
+        return Err(ManagerError::InvalidInput(
+            "invalid human decision acknowledgment".into(),
+        ));
+    }
+    sqlx::query(
+        "UPDATE human_action_handoffs SET status='delivered',delivered_at=now(),updated_at=now()
+         WHERE decision_id = ANY($1) AND organization_id=$2 AND tenant_id=$3 AND ticket_id=$4
+           AND role='nexus' AND status <> 'delivered'",
+    )
+    .bind(&body.decision_ids)
+    .bind(scope.organization_id.0)
+    .bind(scope.tenant_id.0)
+    .bind(&body.ticket_id)
+    .execute(services.db.pool())
+    .await?;
+    Ok(Json("acknowledged"))
 }
 
 #[derive(Deserialize)]
@@ -395,16 +439,21 @@ pub struct CreateRuntimeChatRequest {
 pub struct SendRuntimeChatMessageRequest {
     pub message_key: String,
     pub prompt: String,
+    pub ticket_id: Option<String>,
+    pub role: Option<String>,
 }
 
-fn chat_delivery_marker(chat: &str, message_key: &str) -> String {
+pub(crate) fn chat_delivery_marker(chat: &str, message_key: &str) -> String {
     use sha2::{Digest, Sha256};
 
     let digest = Sha256::digest(format!("{chat}\0{message_key}").as_bytes());
     format!("<!-- openflows-delivery:{digest:x} -->")
 }
 
-fn chat_message_contains_marker(message: &coder_client::types::ChatMessage, marker: &str) -> bool {
+pub(crate) fn chat_message_contains_marker(
+    message: &coder_client::types::ChatMessage,
+    marker: &str,
+) -> bool {
     message.content_raw.as_array().is_some_and(|parts| {
         parts.iter().any(|part| {
             part.get("text")
@@ -683,11 +732,16 @@ pub async fn send_chat_message(
         "SELECT rc.coder_chat_id, t.owner_user_id FROM runtime_chats rc
            JOIN workspaces w ON w.id=rc.workspace_id
            JOIN tenants t ON t.id=w.tenant_id AND t.organization_id=w.organization_id
-          WHERE rc.coder_chat_id=$1 AND w.tenant_id=$2 AND w.organization_id=$3",
+          WHERE rc.coder_chat_id=$1 AND w.tenant_id=$2 AND w.organization_id=$3
+            AND ($4::text IS NULL OR (w.ticket_id=$4 AND rc.ticket_id=$4
+              AND w.role=$5 AND w.desired_state='running' AND w.observed_state='running'
+              AND w.coder_workspace_id=rc.coder_workspace_id))",
     )
     .bind(&chat)
     .bind(scope.tenant_id.0)
     .bind(scope.organization_id.0)
+    .bind(&body.ticket_id)
+    .bind(&body.role)
     .fetch_optional(&mut *tx)
     .await?;
     let (_, owner_user_id) = scoped.ok_or_else(|| ManagerError::not_found("runtime Chat"))?;
@@ -739,6 +793,20 @@ pub async fn send_chat_message(
         })?
         .iter()
         .any(|message| chat_message_contains_marker(message, &delivery_marker));
+    let already_received = if already_received {
+        true
+    } else {
+        crate::human_handoffs::find_prior_delivery(&coder, &chat, &delivery_marker)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, chat_id=%chat, "Coder Chat history reconciliation failed");
+                ManagerError::api(
+                    "CODER_CHAT_UNAVAILABLE",
+                    "Coder could not reconcile the worker Chat",
+                )
+                .retryable(true)
+            })?
+    };
     if already_received {
         sqlx::query(
             "INSERT INTO runtime_chat_messages(coder_chat_id,message_key) VALUES($1,$2)

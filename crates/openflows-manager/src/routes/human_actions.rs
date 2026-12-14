@@ -28,6 +28,9 @@ pub struct ActionRequest {
     pub tested_head: Option<String>,
     pub pr_number: Option<i64>,
     pub status: String,
+    pub handoff_status: Option<String>,
+    pub handoff_attempts: Option<i32>,
+    pub handoff_error: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -117,8 +120,10 @@ async fn visible(
 ) -> Result<ActionRequest, ManagerError> {
     sqlx::query_as::<_, ActionRequest>(
         "SELECT r.id,r.ticket_id,r.action_kind,r.assignment_key,r.phase,r.revision,r.review_round,
-                r.tested_head,r.pr_number,r.status
+                r.tested_head,r.pr_number,r.status,h.status AS handoff_status,
+                h.attempts AS handoff_attempts,h.last_error AS handoff_error
          FROM human_action_requests r JOIN tenants t ON t.id=r.tenant_id
+         LEFT JOIN human_action_handoffs h ON h.request_id=r.id
          WHERE r.id=$1 AND r.tenant_id=$2 AND r.organization_id=$3
            AND t.organization_id=$3 AND t.desired_state NOT IN ('deleting','deleted')",
     )
@@ -268,6 +273,7 @@ pub async fn submit(
         .await
         .map_err(|_| ManagerError::api("SERVICE_UNAVAILABLE", "current lifecycle unavailable"))?;
     let current_pr = current.pr_number.and_then(|n| i64::try_from(n).ok());
+    let mut responsible_role = current.role.clone();
     if current.phase.as_str() != phase
         || current.revision != u64::try_from(revision).unwrap_or_default()
         || current.review_round != u64::try_from(round).unwrap_or_default()
@@ -321,6 +327,7 @@ pub async fn submit(
         {
             return Err(ManagerError::api("ACTION_STALE", "escalation changed"));
         }
+        responsible_role = worker_id.split('-').next().unwrap_or("nexus").to_owned();
     } else {
         return Err(ManagerError::api("ACTION_STALE", "unknown action source"));
     }
@@ -349,6 +356,13 @@ pub async fn submit(
         .execute(&mut *tx).await?;
     sqlx::query("UPDATE human_action_requests SET status='resolved',decision_id=$2,closed_at=now(),updated_at=now() WHERE id=$1")
         .bind(request).bind(id).execute(&mut *tx).await?;
+    let handoff_role = if body.action == "answer" {
+        responsible_role.as_str()
+    } else {
+        "nexus"
+    };
+    crate::human_handoffs::enqueue(&mut tx, request, id, handoff_role, &body.action, &rationale)
+        .await?;
     audit::insert_in_tx(
         &mut tx,
         &AuditEvent::new(format!("human_action.{}", body.action))

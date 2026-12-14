@@ -816,6 +816,17 @@ pub(crate) fn api_v1_routes() -> Vec<ApiRoute> {
         },
         ApiRoute {
             methods: &["POST"],
+            path: "/runtime/human-actions/decisions/acknowledge",
+            tag: "runtime",
+            summary: "Acknowledge delivered human decision advice",
+            auth: Auth::Bearer,
+            is_json: true,
+            success: 200,
+            description: Some("Authenticated Nexus runtime only."),
+            router: post(runtime::acknowledge_human_decisions),
+        },
+        ApiRoute {
+            methods: &["POST"],
             path: "/runtime/workspaces",
             tag: "runtime",
             summary: "Request a worker workspace",

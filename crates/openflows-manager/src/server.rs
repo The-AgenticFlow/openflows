@@ -1122,6 +1122,15 @@ pub async fn serve(
             None => std::future::pending().await,
         }
     };
+    let handoff_state = state.clone();
+    let handoff_loop = async move {
+        loop {
+            if let Err(error) = crate::human_handoffs::deliver_one(&handoff_state).await {
+                tracing::warn!(%error, "Human handoff reconciliation failed");
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    };
     // Durable organization-provisioning worker (startup recovery resumes
     // unfinished org.provision operations). `None` in pure local/test mode.
     let org_provision = state
@@ -1183,6 +1192,7 @@ pub async fn serve(
         result = async { server.await } => result?,
         result = connection_loop => result?,
         result = mail_loop => result?,
+        _ = handoff_loop => {},
         result = org_provision_loop => result?,
         result = promotion_loop => result?,
         result = provisioner_recovery_loop => result?,

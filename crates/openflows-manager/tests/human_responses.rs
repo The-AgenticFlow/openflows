@@ -75,7 +75,7 @@ async fn concurrent_submission_is_single_and_stale_head_is_rejected() {
         services.clone(),
         openflows_manager::config::local_test_config(),
     );
-    let router = openflows_manager::server::create_router(state);
+    let router = openflows_manager::server::create_router(state.clone());
     let fact = ObservedFact {
         organization_id: OrganizationId::from_uuid(org),
         tenant_id: TenantId::from_uuid(tenant),
@@ -228,4 +228,162 @@ async fn concurrent_submission_is_single_and_stale_head_is_rejected() {
             .status(),
         StatusCode::CONFLICT
     );
+
+    let blocked = config::lifecycle::Lifecycle {
+        phase: config::lifecycle::Phase::Blocked,
+        version: 12,
+        role: "forge".into(),
+        revision: 2,
+        review_round: 3,
+        head: Some("abc".into()),
+        pr_number: Some(42),
+        ..Default::default()
+    };
+    store
+        .set_typed("ticket:ticket-1:status", &blocked)
+        .await
+        .unwrap();
+    let mut blocker = fact.clone();
+    blocker.source_version = 12;
+    blocker.source_key = "state-12".into();
+    blocker.action.as_mut().unwrap().event_key = "intervention:v1:blocker".into();
+    blocker.action.as_mut().unwrap().action_kind = "resolve_blocker".into();
+    blocker.action.as_mut().unwrap().artifact_key = "blocked/12/external".into();
+    blocker.action.as_mut().unwrap().assignment_key = "tenant_operators".into();
+    blocker.action.as_mut().unwrap().phase = "blocked".into();
+    reconcile(db.pool(), &blocker).await.unwrap();
+    let blocker_request: uuid::Uuid = sqlx::query_scalar(
+        "SELECT id FROM human_action_requests WHERE tenant_id=$1 AND source_version=12",
+    )
+    .bind(tenant)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    let blocker_path = format!(
+        "/api/v1/organizations/{org}/tenants/{tenant}/human-actions/{blocker_request}/decisions"
+    );
+    let answer = r#"{"action":"answer","rationale":"Use the approved endpoint"}"#;
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(post(&blocker_path, &token, answer))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    let handoff: (String, String, String) = sqlx::query_as(
+        "SELECT role,status,guidance FROM human_action_handoffs WHERE request_id=$1",
+    )
+    .bind(blocker_request)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        handoff,
+        (
+            "forge".into(),
+            "pending".into(),
+            "Use the approved endpoint".into()
+        )
+    );
+    let detail = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(blocker_path.trim_end_matches("/decisions"))
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let detail: serde_json::Value =
+        serde_json::from_slice(&to_bytes(detail.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(detail["handoff_status"], "pending");
+    assert!(openflows_manager::human_handoffs::deliver_one(&state)
+        .await
+        .unwrap());
+    let retry: (i32, String) =
+        sqlx::query_as("SELECT attempts,last_error FROM human_action_handoffs WHERE request_id=$1")
+            .bind(blocker_request)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(retry, (1, "current_worker_unavailable".into()));
+    let workspace = uuid::Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO workspaces
+         (id,organization_id,tenant_id,role,slot,ticket_id,coder_workspace_id,desired_state,observed_state)
+         VALUES ($1,$2,$3,'forge',1,'ticket-1','replacement','running','running')",
+    )
+    .bind(workspace)
+    .bind(org)
+    .bind(tenant)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO runtime_chats(workspace_id,ticket_id,coder_workspace_id,coder_chat_id)
+         VALUES ($1,'ticket-1','superseded',$2)",
+    )
+    .bind(workspace)
+    .bind(uuid::Uuid::new_v4().to_string())
+    .execute(db.pool())
+    .await
+    .unwrap();
+    sqlx::query("UPDATE human_action_handoffs SET retry_at=now() WHERE request_id=$1")
+        .bind(blocker_request)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    assert!(openflows_manager::human_handoffs::deliver_one(&state)
+        .await
+        .unwrap());
+    let attempts: i32 =
+        sqlx::query_scalar("SELECT attempts FROM human_action_handoffs WHERE request_id=$1")
+            .bind(blocker_request)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(attempts, 2);
+    let advanced = config::lifecycle::Lifecycle {
+        version: 13,
+        ..blocked
+    };
+    store
+        .set_typed("ticket:ticket-1:status", &advanced)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE human_action_handoffs SET retry_at=now() WHERE request_id=$1")
+        .bind(blocker_request)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    assert!(openflows_manager::human_handoffs::deliver_one(&state)
+        .await
+        .unwrap());
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM human_action_handoffs WHERE request_id=$1")
+            .bind(blocker_request)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(status, "superseded");
+
+    sqlx::query("DROP TABLE human_action_handoffs")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    sqlx::raw_sql(include_str!("../migrations/0030_human_action_handoffs.sql"))
+        .execute(db.pool())
+        .await
+        .unwrap();
+    let upgraded: (String, String) =
+        sqlx::query_as("SELECT role,status FROM human_action_handoffs WHERE request_id=$1")
+            .bind(blocker_request)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(upgraded, ("nexus".into(), "pending".into()));
 }

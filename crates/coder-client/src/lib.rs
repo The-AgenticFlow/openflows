@@ -2380,11 +2380,26 @@ impl CoderClient {
         chat_id: &str,
         limit: u64,
     ) -> Result<Vec<crate::types::ChatMessage>> {
+        self.get_chat_messages_after(chat_id, limit, None).await
+    }
+
+    /// Read a page after an opaque Coder message ID. `"0"` starts at the
+    /// beginning, allowing uncertain sends to be reconciled beyond recent history.
+    pub async fn get_chat_messages_after(
+        &self,
+        chat_id: &str,
+        limit: u64,
+        after_id: Option<&str>,
+    ) -> Result<Vec<crate::types::ChatMessage>> {
+        let mut path = format!("/api/v2/chats/{}/messages?limit={}", chat_id, limit);
+        if let Some(after_id) = after_id {
+            path.push_str("&after_id=");
+            path.push_str(
+                &url::form_urlencoded::byte_serialize(after_id.as_bytes()).collect::<String>(),
+            );
+        }
         let resp = self
-            .authenticated_request(
-                reqwest::Method::GET,
-                &format!("/api/v2/chats/{}/messages?limit={}", chat_id, limit),
-            )
+            .authenticated_request(reqwest::Method::GET, &path)
             .send()
             .await
             .context("Failed to get chat messages")?;
@@ -2403,7 +2418,11 @@ impl CoderClient {
             // Queued follow-ups are accepted deliveries too. Include them so
             // callers can reconcile an uncertain POST response before retrying
             // and avoid scheduling the same agent turn twice.
-            if let Some(queued) = body.get("queued_messages").and_then(|v| v.as_array()) {
+            if let Some(queued) = body
+                .get("queued_messages")
+                .and_then(|v| v.as_array())
+                .filter(|_| after_id.is_none())
+            {
                 messages.extend(queued.iter().filter_map(|value| {
                     let mut message: crate::types::ChatMessage =
                         serde_json::from_value(value.clone()).ok()?;
@@ -2907,6 +2926,10 @@ mod http_mock {
                 "200 OK",
                 r#"{"messages":[{"id":44,"chat_id":"history","role":"assistant","content":[{"type":"text","text":"working"}]}],"queued_messages":[{"id":45,"chat_id":"history","content":[{"type":"text","text":"follow-up marker"}]}]}"#.to_string(),
             ),
+            ("GET", "/api/v2/chats/history/messages?limit=200&after_id=0") => (
+                "200 OK",
+                r#"{"messages":[{"id":1,"chat_id":"history","role":"user","content":[{"type":"text","text":"first message"}]}]}"#.to_string(),
+            ),
             ("POST", "/api/v2/files") => (
                 "201 Created",
                 r#"{"hash":"file-hash-1"}"#.to_string(),
@@ -3072,6 +3095,18 @@ mod tests {
         assert_eq!(messages[1].id, "45");
         assert_eq!(messages[1].role, "user");
         assert_eq!(messages[1].content_raw[0]["text"], "follow-up marker");
+        server.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn chat_history_can_start_at_the_first_message() {
+        let server = super::http_mock::HttpMock::new().await.unwrap();
+        let client = crate::CoderClient::new(&server.url(), "test-token");
+        let messages = client
+            .get_chat_messages_after("history", 200, Some("0"))
+            .await
+            .unwrap();
+        assert_eq!(messages[0].id, "1");
         server.shutdown().await;
     }
 
