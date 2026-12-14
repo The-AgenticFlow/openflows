@@ -62,6 +62,9 @@ pub struct Lifecycle {
     pub plan_decision: Option<Decision>,
     pub test_decision: Option<Decision>,
     pub test_human: Option<Decision>,
+    /// When set, `submit` also needs an approved human testing decision.
+    /// Off by default; nothing sets it yet, so current behaviour is unchanged.
+    pub require_human_testing: bool,
     pub pr_decision: Option<Decision>,
     pub pr_human: Option<Decision>,
     pub verified_head: Option<String>,
@@ -172,6 +175,9 @@ impl Lifecycle {
             feedback: Some("Legacy state requires a new plan review".into()),
             ..Self::default()
         })
+    }
+    fn human_testing_satisfied(&self) -> bool {
+        !self.require_human_testing || self.test_human.as_ref().is_some_and(|d| d.approved)
     }
     fn clear_work(&mut self) {
         self.head = None;
@@ -287,14 +293,14 @@ impl Lifecycle {
                         head.as_ref().is_some_and(|s| !s.trim().is_empty())
                     }
                     (Phase::Testing, Phase::Submit) => {
-                        // TODO(human-testing-review): require explicit human approval
-                        // here once that workflow is implemented. Do not fabricate it.
-                        self.test_decision.as_ref().is_some_and(|d| {
-                            d.approved
-                                && d.revision == self.revision
-                                && d.round == self.review_round
-                                && d.head == self.head
-                        }) && self.verified_head == self.head
+                        self.human_testing_satisfied()
+                            && self.test_decision.as_ref().is_some_and(|d| {
+                                d.approved
+                                    && d.revision == self.revision
+                                    && d.round == self.review_round
+                                    && d.head == self.head
+                            })
+                            && self.verified_head == self.head
                             && self.verification_task.is_some()
                             && self.head.is_some()
                     }
@@ -415,9 +421,14 @@ impl Lifecycle {
                     next.clear_work();
                     next.feedback = None;
                 }
-                if approved && phase == Phase::Testing && actor == "sentinel" {
-                    // The verified testing verdict and permission to publish
-                    // commit atomically, matching plan approval.
+                if approved
+                    && phase == Phase::Testing
+                    && next.test_decision.as_ref().is_some_and(|d| d.approved)
+                    && next.human_testing_satisfied()
+                {
+                    // The verified testing verdict (and the human one when
+                    // required) and permission to publish commit atomically,
+                    // matching plan approval.
                     next.phase = Phase::Submit;
                     next.review_round += 1;
                     next.pr_delivery = None;
