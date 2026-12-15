@@ -38,8 +38,8 @@ impl WorkspaceTransport for LocalWorkspace {
     async fn create_dir_all(&self, path: &str) -> Result<()> {
         Ok(std::fs::create_dir_all(self.0.join(path))?)
     }
-    async fn path_exists(&self, path: &str) -> bool {
-        self.0.join(path).exists()
+    async fn path_exists(&self, path: &str) -> Result<bool> {
+        Ok(self.0.join(path).exists())
     }
     async fn remove_dir_all(&self, path: &str) -> Result<()> {
         Ok(std::fs::remove_dir_all(self.0.join(path))?)

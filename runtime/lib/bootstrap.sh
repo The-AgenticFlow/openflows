@@ -469,7 +469,12 @@ of_install_role_instructions() {
     persona="$root/agent/agents/$role.agent.md"
     manifest="$root/agent/roles/$role.skills"
     [ -f "$persona" ] || of_fatal "hosted instruction bundle is missing $persona"
-    cp "$persona" "$OF_WORKSPACE/AGENTS.md"
+    if git -C "$OF_WORKSPACE" ls-files --error-unmatch -- AGENTS.md >/dev/null 2>&1; then
+        mkdir -p "$OF_HOME/.coder"
+        cp "$persona" "$OF_HOME/.coder/AGENTS.md"
+    else
+        cp "$persona" "$OF_WORKSPACE/AGENTS.md"
+    fi
     cp "$persona" "$OF_WORKSPACE/$role.agent.md"
     mkdir -p "$OF_WORKSPACE/.agents/skills" "$OF_WORKSPACE/.agents/commands"
     if [ -f "$manifest" ]; then
@@ -499,9 +504,10 @@ of_install_role_instructions() {
     exclude=$(git -C "$OF_WORKSPACE" rev-parse --absolute-git-dir)/info/exclude
     mkdir -p "$(dirname "$exclude")"
     touch "$exclude"
-    for pattern in /AGENTS.md "/$role.agent.md" '/.agents/skills/' '/.agents/commands/' /CODING.md /SECURITY.md /REVIEW.md; do
+    for pattern in /AGENTS.md "/$role.agent.md" '/.agents/skills/' '/.agents/commands/' '/.agents/.openflows-runtime-assets' /CODING.md /SECURITY.md /REVIEW.md; do
         grep -qxF -- "$pattern" "$exclude" || printf '\n%s\n' "$pattern" >> "$exclude"
     done
+    touch "$OF_WORKSPACE/.agents/.openflows-runtime-assets"
     of_log "Installed hosted instructions for $role"
 }
 
@@ -614,6 +620,13 @@ of_bootstrap_controller() {
     of_resolve_github_tokens
     of_store_git_credentials required
     of_sync_controller_repository "${OF_REPO_URL:-}"
+    # Legacy local images have no role image bundle; their Provisioner supplies
+    # the embedded assets after startup.
+    if [ -d "$OF_WORKSPACE/.git" ] && [ -n "${ASSETS_DIR:-}" ]; then
+        of_install_role_instructions nexus
+    elif [ ! -d "$OF_WORKSPACE/.git" ]; then
+        of_log "WARNING: controller commands unavailable until a repository is checked out"
+    fi
     of_install_coder_mcp
     # Local mode only: a hosted worker clones with its own brokered credential,
     # so there is no shared volume to seed.

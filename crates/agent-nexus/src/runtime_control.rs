@@ -91,6 +91,22 @@ pub struct RuntimeChatResponse {
     pub created: bool,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct HumanDecisionAdvice {
+    pub id: uuid::Uuid,
+    pub source: String,
+    pub action_kind: String,
+    pub action: String,
+    pub rationale: String,
+    pub artifact_key: String,
+    pub source_version: i64,
+    pub phase: String,
+    pub revision: i64,
+    pub review_round: i64,
+    pub tested_head: Option<String>,
+    pub pr_number: Option<i64>,
+}
+
 fn default_chat_created() -> bool {
     true
 }
@@ -196,6 +212,38 @@ impl RuntimeControlClient {
         unreachable!()
     }
 
+    pub async fn reconcile_human_action(&self, fact: serde_json::Value) -> Result<()> {
+        let response = self
+            .send_retrying_refresh(
+                reqwest::Method::POST,
+                "/api/v1/runtime/human-actions/reconcile",
+                Some(fact),
+                None,
+            )
+            .await?;
+        if !response.status().is_success() {
+            bail!("human action reconciliation returned {}", response.status());
+        }
+        Ok(())
+    }
+
+    pub async fn human_decisions(&self, ticket_id: &str) -> Result<Vec<HumanDecisionAdvice>> {
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("ticket_id", ticket_id)
+            .finish();
+        let path = format!("/api/v1/runtime/human-actions/decisions?{query}");
+        let response = self
+            .send_retrying_refresh(reqwest::Method::GET, &path, None, None)
+            .await?;
+        if !response.status().is_success() {
+            bail!("human decisions returned {}", response.status());
+        }
+        response
+            .json()
+            .await
+            .context("invalid human decisions response")
+    }
+
     pub async fn heartbeat(&self) -> Result<()> {
         let response = self
             .send_retrying_refresh(
@@ -220,6 +268,36 @@ impl RuntimeControlClient {
                 .unwrap_or("unknown");
             bail!("runtime heartbeat failed with {status} ({code}, request_id={request_id})")
         }
+    }
+
+    /// Lease up to `max` ready backlog items, in rank order.
+    pub async fn backlog_claim(&self, max: usize) -> Result<Vec<crate::backlog::ClaimedItem>> {
+        let response = self
+            .send_retrying_refresh(
+                reqwest::Method::POST,
+                "/api/v1/runtime/backlog/claim",
+                Some(serde_json::json!({ "max": max })),
+                None,
+            )
+            .await?;
+        let body: crate::backlog::ClaimResponse = backlog_response(response, "claim").await?;
+        Ok(body.items)
+    }
+
+    /// Renew held backlog claims, report progress and apply releases.
+    pub async fn backlog_sync(
+        &self,
+        request: &crate::backlog::SyncRequest,
+    ) -> Result<crate::backlog::SyncResponse> {
+        let response = self
+            .send_retrying_refresh(
+                reqwest::Method::POST,
+                "/api/v1/runtime/backlog/sync",
+                Some(serde_json::to_value(request).context("encode backlog sync")?),
+                None,
+            )
+            .await?;
+        backlog_response(response, "sync").await
     }
 
     /// Obtain a repository-scoped installation token for Nexus REST calls.
@@ -455,6 +533,27 @@ async fn rotate_runtime_tokens(
     tokens.access = refreshed.access_token;
     tokens.refresh = refreshed.refresh_token;
     Ok(())
+}
+
+/// Decode a backlog API response. A Manager without the backlog API answers
+/// 404; callers treat every error the same way and start no new work.
+async fn backlog_response<T: serde::de::DeserializeOwned>(
+    response: reqwest::Response,
+    what: &str,
+) -> Result<T> {
+    let status = response.status();
+    if status.is_success() {
+        return response
+            .json()
+            .await
+            .with_context(|| format!("invalid backlog {what} response"));
+    }
+    let body: serde_json::Value = response.json().await.unwrap_or_default();
+    let code = body
+        .pointer("/error/code")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("NON_API_RESPONSE");
+    bail!("backlog {what} failed with {status} ({code})")
 }
 
 #[cfg(test)]

@@ -2,6 +2,7 @@ pub mod agent;
 pub mod docs_lifecycle;
 pub mod env;
 pub mod identity;
+pub mod intervention;
 pub mod lifecycle;
 pub mod project;
 pub mod registry;

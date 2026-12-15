@@ -18,12 +18,12 @@ TENANT = os.environ['OPENFLOWS_E2E_TENANT']
 TOKEN = None
 
 
-def request(base, path, body=None, token=None, coder=False):
+def request(base, path, body=None, token=None, coder=False, method=None):
     headers = {'Content-Type': 'application/json'}
     if token:
         headers['Coder-Session-Token' if coder else 'Authorization'] = token if coder else f'Bearer {token}'
     req = urllib.request.Request(base + path,
-        data=None if body is None else json.dumps(body).encode(), headers=headers)
+        data=None if body is None else json.dumps(body).encode(), headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=20) as response:
             raw = response.read()

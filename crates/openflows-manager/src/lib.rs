@@ -2,6 +2,7 @@
 
 pub mod audit;
 pub mod auth;
+pub mod backlog;
 pub mod coder;
 pub mod config;
 pub mod connections;
@@ -9,8 +10,11 @@ pub mod db;
 pub mod dto;
 pub mod error;
 pub mod hook_url;
+pub mod human_actions;
 pub mod id;
 pub mod idempotency;
+pub mod intervention_events;
+pub mod mail;
 pub mod metrics;
 pub mod openapi;
 pub mod operations;

@@ -75,7 +75,7 @@ To browse interactively, open the Manager's Swagger UI at `/swagger-ui/` (it loa
 
 The documents include reusable component schemas for the most-used shapes:
 
-- **Manager** (`ApiError`, `User`, `Organization`, `Tenant`, `Operation`) — the shared error envelope `ApiError` is referenced on every JSON operation's 4xx/5xx responses; the DTO schemas mirror `crates/openflows-manager/src/dto.rs`.
+- **Manager** (`ApiError`, `User`, `Organization`, `Tenant`, `Operation`, and the tenant backlog shapes `BacklogItem`, `BacklogList`, `BacklogCandidatePage`, `BacklogClaimResponse`, `BacklogSyncRequest`/`BacklogSyncResponse`) — the shared error envelope `ApiError` is referenced on every JSON operation's 4xx/5xx responses; the DTO schemas mirror `crates/openflows-manager/src/dto.rs`.
 - **Agent Nexus** (`JsonRpcRequest`, `JsonRpcResponse`, `VerifyRequest`, `VerifyResult`, `HookDecision`) — the A2A JSON-RPC envelope and `verify` task payloads (mirroring `crates/a2a-protocol/src/verify.rs`), plus Coder's lifecycle-hook response schema.
 
 These are intentionally "representative": the goal is an accurate, navigable contract for the endpoints, not a byte-for-byte transcription of every internal struct. When an operation's body is not schema-mapped, it is still fully documented at the method/path/summary level so it can be discovered and called.

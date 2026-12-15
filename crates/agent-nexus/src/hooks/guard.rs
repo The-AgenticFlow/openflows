@@ -573,7 +573,15 @@ fn command_text(input: &Value) -> String {
 /// (P1: "Compound Replans Bypass Blocking").
 fn is_exact_replan(command: &str) -> bool {
     let cmd = command.trim().to_lowercase();
-    cmd == "openflows-harness status set planning" || cmd == "openflows-harness status set blocked"
+    if cmd == "openflows-harness status set planning" {
+        return true;
+    }
+    let words = shell_words(&cmd);
+    words.len() == 6
+        && words[..5] == ["openflows-harness", "status", "set", "blocked", "--reason"]
+        && !words[5].trim().is_empty()
+        && !cmd.contains('$')
+        && !cmd.contains('`')
 }
 
 /// Coordination commands that must remain available when durable state is

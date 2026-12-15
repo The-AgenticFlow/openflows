@@ -381,6 +381,17 @@ fn controller_bootstrap_keeps_its_session_and_seeds_workers_only_locally() {
         "session=accessrefreshboot",
         "the controller calls the Manager itself"
     );
+    std::fs::create_dir_all(dir.path().join("workspace/.git")).unwrap();
+    let (steps, _) = recorded_bootstrap(
+        dir.path(),
+        "OF_HOSTED=true OF_WORKSPACE=\"$1/workspace\" ASSETS_DIR=\"$1/artifacts\" OF_REPO_URL=https://example/repo.git of_bootstrap_controller",
+    );
+    assert!(steps.contains(&"of_install_role_instructions nexus".to_owned()));
+    let (steps, _) = recorded_bootstrap(
+        dir.path(),
+        "OF_HOSTED=false OF_WORKSPACE=\"$1/workspace\" OF_REPO_URL=https://example/repo.git of_bootstrap_controller",
+    );
+    assert!(!steps.contains(&"of_install_role_instructions nexus".to_owned()));
     let (steps, _) = recorded_bootstrap(
         dir.path(),
         "OF_HOSTED=false OF_REPO_URL=https://example/repo.git of_bootstrap_controller",
@@ -589,6 +600,7 @@ of_require_repository\nof_install_role_instructions vessel\nof_install_coder_mcp
         "/vessel.agent.md",
         "/.agents/skills/",
         "/.agents/commands/",
+        "/.agents/.openflows-runtime-assets",
         "/.mcp.json",
         "/CODING.md",
         "/SECURITY.md",

@@ -151,7 +151,33 @@ impl HarnessStore {
     /// Advance through the authoritative graph with one atomic lifecycle write.
     /// Testing captures a clean checkout head; later stages require its evidence.
     pub async fn status_set(&self, ticket: &str, role: &str, phase: &str) -> Result<()> {
+        self.status_set_with_reason(ticket, role, phase, None).await
+    }
+
+    pub async fn status_set_with_reason(
+        &self,
+        ticket: &str,
+        role: &str,
+        phase: &str,
+        reason: Option<&str>,
+    ) -> Result<()> {
         let phase = Phase::parse(phase)?;
+        if phase == Phase::Blocked {
+            let reason =
+                reason.ok_or_else(|| anyhow::anyhow!("blocked status requires --reason"))?;
+            let state = self.lifecycle.lifecycle(ticket).await?;
+            self.lifecycle
+                .transition(
+                    ticket,
+                    state.version,
+                    role,
+                    Event::Block {
+                        reason: reason.into(),
+                    },
+                )
+                .await?;
+            return Ok(());
+        }
         let head = if phase == Phase::Testing {
             Some(Self::clean_head("Commit all work before testing")?)
         } else {
