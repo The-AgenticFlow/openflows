@@ -3,16 +3,79 @@
 All notable changes to this project will be documented in this file.
 <!-- markdownlint-disable line-length no-bare-urls ul-style emphasis-style -->
 
+## [2.0.3] - 2026-12-15
+
+### Features
+
+- Agents: Dispatch command workflows with linked skills (7e5e2ac) (@Christiantyemele)
+- Manager: Accept authenticated human action decisions (1110dd7) (@Christiantyemele)
+- Manager: Reconcile human interventions from lifecycle facts (8e6169a) (@Christiantyemele)
+- Manager: Deliver human action email notifications (6725618) (@Christiantyemele)
+- Manager: Persist and reconcile human action requests (f0a6ae7) (@Christiantyemele)
+- Manager: Store verified email contacts and notification mode (ad2e0a2) (@Christiantyemele)
+- Manager: Add tenant backlog API and controller claims (6298d4a) (@Arielpetit)
+- Nexus: Dispatch only issues on the tenant backlog (377cb46) (@Arielpetit)
+- Policy: Define human intervention notification contract (c37440f) (@Christiantyemele)
+
+### Bug fixes
+
+- Backlog: Preserve open PR repairs and cover lease recovery (3668c6a) (@Christiantyemele)
+- Backlog: Address review findings (9b5af1b) (@Christiantyemele)
+- Backlog: Gate claims on sync and verify issue state (97d2aab) (@Christiantyemele)
+- Backlog: Stop rework for paused tickets, align slot capacity, batch releases (22709c5) (@Ariel Petit)
+- Backlog: Address second review round (27d07b4) (@Ariel Petit)
+- Backlog: Address review findings on dispatch gate and rollout (cf3d8c7) (@Ariel Petit)
+- Config: Honor the testing human-approval gate when required (97854b2) (@onelrian)
+- Manager: Renumber the backlog migration to 0029 (ce9173a) (@Ariel Petit)
+- Manager: Satisfy line limit and clippy gates (104e928) (@Christiantyemele)
+- Manager: Keep tenant store lookup outside server module (f0f5e67) (@Christiantyemele)
+- Manager: Refresh stale human action requests (15e438a) (@Christiantyemele)
+- Manager: Satisfy mail worker CI gates (b3143b8) (@Christiantyemele)
+- Manager: Enqueue and bound human action mail delivery (98952c0) (@Christiantyemele)
+- Nexus: Notify forge only once testing reaches submit (d1637ae) (@onelrian)
+- Policy: Satisfy clippy in notification classifier (6ef5a42) (@Christiantyemele)
+- Runtime: Keep ownership marker out of commits (c4b9cf7) (@Christiantyemele)
+- Runtime: Track role asset ownership (321d7a6) (@Christiantyemele)
+- Runtime: Keep legacy Nexus startup without asset bundle (d6e59e9) (@Christiantyemele)
+- Address human intervention review findings (5148ffe) (@Christiantyemele)
+
+### Documentation
+
+- Backlog: Record the internal backlog design and operator contract (c23e608) (@Arielpetit)
+
+### Code refactoring
+
+- Agents: Use persona contract for command dispatch (2158a1e) (@Christiantyemele)
+- Backlog: Keep touched files within line limits (082ed08) (@Ariel Petit)
+- Nexus: Drop dead testing prompt branches under the human gate (b43d4e6) (@onelrian)
+- Keep lifecycle projection within file limits (72a2798) (@Christiantyemele)
+
+### Tests
+
+- Agents: Keep command tests within file limits (a4919b8) (@Christiantyemele)
+- E2E: Gate the system journey on the ready label (5aeca9d) (@Arielpetit)
+- Vessel: Run both rework dispatch tests on a larger stack (6cf06d7) (@Ariel Petit)
+- Vessel: Run the rework dispatch test on a larger stack (8e05ec4) (@Ariel Petit)
+
+### Chores
+
+- Config: Format lifecycle test assertion (beef2c2) (@onelrian)
+- Sync main v2.0.2 into develop (cef7bd7) (@Christiantyemele)
+
+
+### Contributors
+
+- @Arielpetit
+- @Christiantyemele
+- @onelrian
+
+**Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-2.0.2...openflows-2.0.3
+
 ## [2.0.2] - 2026-12-09
 
 ### Bug fixes
 
 - Controller: Start from a read-only orchestration dir and mask the Redis URL in logs (db9bb91) (@onelrian)
-
-
-### Contributors
-
-- @onelrian
 
 **Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-2.0.1...openflows-2.0.2
 
