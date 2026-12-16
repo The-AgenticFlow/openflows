@@ -1,5 +1,6 @@
 use super::CoderClient;
-use anyhow::{bail, Context, Result};
+use crate::CoderHttpError;
+use anyhow::{Context, Result};
 
 impl CoderClient {
     /// Get recent messages from a Chat.
@@ -61,9 +62,11 @@ impl CoderClient {
             }
             Ok(messages)
         } else {
-            let status = resp.status();
-            let body = resp.text().await.unwrap_or_default();
-            bail!("Failed to get chat messages ({}): {}", status, body)
+            Err(CoderHttpError {
+                operation: "get chat messages",
+                status: resp.status(),
+            }
+            .into())
         }
     }
 }

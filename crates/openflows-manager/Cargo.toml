@@ -71,3 +71,6 @@ uuid = { workspace = true }
 chrono = { workspace = true }
 futures = { workspace = true }
 tempfile = { workspace = true }
+# Tests drive the real controller's human-intervention pass against the real
+# Manager router, so the two halves of the journey are joined by live code.
+agent-nexus = { version = "0.1.0", path = "../agent-nexus" }

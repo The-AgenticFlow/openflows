@@ -11,6 +11,9 @@
 //! test role must be able to create and drop databases (the bundled role is a
 //! superuser).
 
+pub mod intervention;
+pub mod intervention_io;
+
 use openflows_manager::error::ManagerError;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{Connection, PgConnection, PgPool};

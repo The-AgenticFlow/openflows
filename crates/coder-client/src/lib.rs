@@ -2368,9 +2368,11 @@ impl CoderClient {
             info!(chat_id, message_id = %msg.id, queued, "Sent chat message");
             Ok(msg)
         } else {
-            let status = resp.status();
-            let body = resp.text().await.unwrap_or_default();
-            bail!("Failed to send chat message ({}): {}", status, body)
+            Err(CoderHttpError {
+                operation: "send chat message",
+                status: resp.status(),
+            }
+            .into())
         }
     }
 
@@ -2391,9 +2393,11 @@ impl CoderClient {
             info!(chat_id, "Archived chat");
             Ok(())
         } else {
-            let status = resp.status();
-            let body = resp.text().await.unwrap_or_default();
-            bail!("Failed to archive chat ({}): {}", status, body)
+            Err(CoderHttpError {
+                operation: "archive chat",
+                status: resp.status(),
+            }
+            .into())
         }
     }
 
@@ -2413,9 +2417,11 @@ impl CoderClient {
             info!(chat_id, "Interrupted chat");
             Ok(())
         } else {
-            let status = resp.status();
-            let body = resp.text().await.unwrap_or_default();
-            bail!("Failed to interrupt chat ({}): {}", status, body)
+            Err(CoderHttpError {
+                operation: "interrupt chat",
+                status: resp.status(),
+            }
+            .into())
         }
     }
 

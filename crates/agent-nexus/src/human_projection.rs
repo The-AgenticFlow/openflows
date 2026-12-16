@@ -1,7 +1,9 @@
 use super::*;
 
 impl NexusNode {
-    pub(super) async fn reconcile_human_interventions(
+    /// Public so Manager's integration tests can run the real controller pass
+    /// against the real Manager router. Production callers are inside this crate.
+    pub async fn reconcile_human_interventions(
         &self,
         store: &SharedStore,
         tickets: &[Ticket],
@@ -203,7 +205,8 @@ impl NexusNode {
         Ok(())
     }
 
-    async fn apply_human_decisions(
+    /// Public for the same reason as [`Self::reconcile_human_interventions`].
+    pub async fn apply_human_decisions(
         &self,
         store: &SharedStore,
         runtime: &crate::runtime_control::RuntimeControlClient,
