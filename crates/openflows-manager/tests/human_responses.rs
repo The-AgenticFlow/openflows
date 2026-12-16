@@ -19,12 +19,19 @@ use tower::ServiceExt;
 struct MockCoder {
     messages: Mutex<Vec<serde_json::Value>>,
     posts: Mutex<usize>,
+    /// One `limit=… after_id=…` entry per history read.
+    gets: Mutex<Vec<String>>,
 }
 
 async fn mock_coder_messages(
     State(mock): State<Arc<MockCoder>>,
     Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> Json<serde_json::Value> {
+    mock.gets.lock().unwrap().push(format!(
+        "limit={:?} after_id={:?}",
+        query.get("limit"),
+        query.get("after_id")
+    ));
     let messages = mock.messages.lock().unwrap();
     let page: Vec<_> = if let Some(after) = query.get("after_id") {
         let after = after.parse::<u64>().unwrap_or(0);
@@ -53,6 +60,19 @@ async fn mock_coder_send(
     messages.push(message.clone());
     *mock.posts.lock().unwrap() += 1;
     Json(serde_json::json!({"message":message}))
+}
+
+/// Run the handoff worker until no row is due. Each pass reconciles one row,
+/// including rows owned by Nexus that only need closing.
+async fn drain_due_handoffs(state: &openflows_manager::server::AppState) {
+    let mut passes = 0;
+    while openflows_manager::human_handoffs::deliver_one(state)
+        .await
+        .unwrap()
+    {
+        passes += 1;
+        assert!(passes < 10, "handoff worker did not drain");
+    }
 }
 
 fn post(path: &str, token: &str, body: &str) -> Request<Body> {
@@ -344,9 +364,7 @@ async fn concurrent_submission_is_single_and_stale_head_is_rejected() {
     let detail: serde_json::Value =
         serde_json::from_slice(&to_bytes(detail.into_body(), usize::MAX).await.unwrap()).unwrap();
     assert_eq!(detail["handoff_status"], "pending");
-    assert!(openflows_manager::human_handoffs::deliver_one(&state)
-        .await
-        .unwrap());
+    drain_due_handoffs(&state).await;
     let retry: (i32, String) =
         sqlx::query_as("SELECT attempts,last_error FROM human_action_handoffs WHERE request_id=$1")
             .bind(blocker_request)
@@ -381,9 +399,7 @@ async fn concurrent_submission_is_single_and_stale_head_is_rejected() {
         .execute(db.pool())
         .await
         .unwrap();
-    assert!(openflows_manager::human_handoffs::deliver_one(&state)
-        .await
-        .unwrap());
+    drain_due_handoffs(&state).await;
     let attempts: i32 =
         sqlx::query_scalar("SELECT attempts FROM human_action_handoffs WHERE request_id=$1")
             .bind(blocker_request)
@@ -445,9 +461,7 @@ async fn concurrent_submission_is_single_and_stale_head_is_rejected() {
         .execute(db.pool())
         .await
         .unwrap();
-    assert!(openflows_manager::human_handoffs::deliver_one(&state)
-        .await
-        .unwrap());
+    drain_due_handoffs(&state).await;
     let delivered: String =
         sqlx::query_scalar("SELECT status FROM human_action_handoffs WHERE request_id=$1")
             .bind(blocker_request)
@@ -483,9 +497,7 @@ async fn concurrent_submission_is_single_and_stale_head_is_rejected() {
     .execute(db.pool())
     .await
     .unwrap();
-    assert!(openflows_manager::human_handoffs::deliver_one(&state)
-        .await
-        .unwrap());
+    drain_due_handoffs(&state).await;
     assert_eq!(*mock.posts.lock().unwrap(), 1);
     let receipt: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM runtime_chat_messages WHERE coder_chat_id=$1 AND message_key=$2)")
         .bind(&chat_id).bind(format!("human-decision:{decision_id}"))
@@ -515,10 +527,131 @@ async fn concurrent_submission_is_single_and_stale_head_is_rejected() {
     .execute(db.pool())
     .await
     .unwrap();
-    assert!(openflows_manager::human_handoffs::deliver_one(&state)
-        .await
-        .unwrap());
+    drain_due_handoffs(&state).await;
     assert_eq!(*mock.posts.lock().unwrap(), 1);
+
+    // A message that is genuinely new reads no chat history. Its attempt
+    // records the newest message ID, so a retry of an uncertain send reads
+    // only what was appended since, even when the marker is past the recent
+    // page.
+    let send_once = |key: &'static str| {
+        let services = services.clone();
+        let chat_id = chat_id.clone();
+        async move {
+            let token = openflows_manager::routes::coder_identity::user_access_token(
+                &services,
+                openflows_manager::id::UserId::from_uuid(owner.0),
+            )
+            .await
+            .unwrap();
+            let coder =
+                coder_client::CoderClient::new(&std::env::var("CODER_URL").unwrap(), token.trim());
+            let mut tx = services.db.pool().begin().await.unwrap();
+            let duplicate = openflows_manager::human_handoffs::send_once(
+                &mut tx,
+                services.db.pool(),
+                &coder,
+                &chat_id,
+                key,
+                "resume",
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            duplicate
+        }
+    };
+    let history_reads = |mock: &Arc<MockCoder>| mock.gets.lock().unwrap().clone();
+    sqlx::query("UPDATE runtime_chat_send_cutover SET activated_at=now()-interval '1 day'")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    mock.messages.lock().unwrap().clear();
+    for id in 1..=250 {
+        mock.messages.lock().unwrap().push(serde_json::json!({
+            "id":id,"role":"assistant","content":[{"type":"text","text":"earlier message"}]
+        }));
+    }
+    mock.gets.lock().unwrap().clear();
+    assert!(!send_once("follow-up:cursor").await);
+    assert_eq!(history_reads(&mock), ["limit=Some(\"1\") after_id=None"]);
+    // Age the marker past the most recent 200 messages and lose the receipt.
+    for id in 252..=451 {
+        mock.messages.lock().unwrap().push(serde_json::json!({
+            "id":id,"role":"assistant","content":[{"type":"text","text":"later message"}]
+        }));
+    }
+    sqlx::query("DELETE FROM runtime_chat_messages WHERE coder_chat_id=$1")
+        .bind(&chat_id)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    mock.gets.lock().unwrap().clear();
+    assert!(send_once("follow-up:cursor").await);
+    assert_eq!(*mock.posts.lock().unwrap(), 2);
+    assert_eq!(
+        history_reads(&mock),
+        [
+            "limit=Some(\"200\") after_id=None",
+            "limit=Some(\"200\") after_id=Some(\"250\")",
+        ]
+    );
+
+    // A chat from before the cutover may hold a send the previous Manager
+    // never recorded. That scan covers history only up to the cutover, so
+    // newer messages are not read.
+    sqlx::query("UPDATE runtime_chat_send_cutover SET activated_at=now()+interval '1 hour'")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    mock.messages.lock().unwrap().clear();
+    let after_cutover = (chrono::Utc::now() + chrono::Duration::hours(2)).to_rfc3339();
+    for id in 1..=600 {
+        mock.messages.lock().unwrap().push(serde_json::json!({
+            "id":id,"role":"assistant","created_at":after_cutover,
+            "content":[{"type":"text","text":"after the cutover"}]
+        }));
+    }
+    mock.gets.lock().unwrap().clear();
+    assert!(!send_once("follow-up:legacy-absent").await);
+    assert_eq!(
+        history_reads(&mock),
+        [
+            "limit=Some(\"200\") after_id=None",
+            "limit=Some(\"200\") after_id=Some(\"0\")",
+        ]
+    );
+    assert_eq!(*mock.posts.lock().unwrap(), 3);
+    // The same chat with the marker in its pre-cutover history, and no
+    // attempt or receipt anywhere.
+    let delivery = mock.messages.lock().unwrap()[600]["content"].clone();
+    sqlx::query("DELETE FROM runtime_chat_send_attempts WHERE coder_chat_id=$1")
+        .bind(&chat_id)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM runtime_chat_messages WHERE coder_chat_id=$1")
+        .bind(&chat_id)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    {
+        let mut messages = mock.messages.lock().unwrap();
+        messages.truncate(600);
+        messages[0]["created_at"] =
+            serde_json::json!((chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339());
+        messages[0]["content"] = delivery;
+    }
+    mock.gets.lock().unwrap().clear();
+    assert!(send_once("follow-up:legacy-absent").await);
+    assert_eq!(*mock.posts.lock().unwrap(), 3);
+    assert_eq!(
+        history_reads(&mock),
+        [
+            "limit=Some(\"200\") after_id=None",
+            "limit=Some(\"200\") after_id=Some(\"0\")",
+        ]
+    );
     mock_server.abort();
     for (key, value) in [
         ("CODER_URL", original_coder_url),
@@ -546,9 +679,7 @@ async fn concurrent_submission_is_single_and_stale_head_is_rejected() {
     .execute(db.pool())
     .await
     .unwrap();
-    assert!(openflows_manager::human_handoffs::deliver_one(&state)
-        .await
-        .unwrap());
+    drain_due_handoffs(&state).await;
     let status: String =
         sqlx::query_scalar("SELECT status FROM human_action_handoffs WHERE request_id=$1")
             .bind(blocker_request)
@@ -570,9 +701,7 @@ async fn concurrent_submission_is_single_and_stale_head_is_rejected() {
     .execute(db.pool())
     .await
     .unwrap();
-    assert!(openflows_manager::human_handoffs::deliver_one(&state)
-        .await
-        .unwrap());
+    drain_due_handoffs(&state).await;
     let (status, error, delayed): (String, String, bool) = sqlx::query_as(
         "SELECT status,last_error,retry_at > now() FROM human_action_handoffs WHERE request_id=$1",
     )
@@ -584,6 +713,46 @@ async fn concurrent_submission_is_single_and_stale_head_is_rejected() {
         (status.as_str(), error.as_str(), delayed),
         ("pending", "state_unavailable", true)
     );
+    // The wait before the next attempt doubles each time (120 seconds on the
+    // third), and the handoff stops being retried after seven attempts.
+    let wait: f64 = sqlx::query_scalar(
+        "SELECT EXTRACT(EPOCH FROM (retry_at - now()))::float8 FROM human_action_handoffs WHERE request_id=$1",
+    )
+    .bind(blocker_request)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert!(
+        (100.0..=120.0).contains(&wait),
+        "unexpected retry wait {wait}"
+    );
+    sqlx::query("UPDATE human_action_handoffs SET attempts=6,retry_at=now() WHERE request_id=$1")
+        .bind(blocker_request)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    drain_due_handoffs(&state).await;
+    let exhausted: (String, i32) =
+        sqlx::query_as("SELECT status,attempts FROM human_action_handoffs WHERE request_id=$1")
+            .bind(blocker_request)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(exhausted, ("failed".into(), 7));
+    // A failed handoff is terminal: it is not selected again when due.
+    sqlx::query("UPDATE human_action_handoffs SET retry_at=now() WHERE request_id=$1")
+        .bind(blocker_request)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    drain_due_handoffs(&state).await;
+    let terminal: String =
+        sqlx::query_scalar("SELECT status FROM human_action_handoffs WHERE request_id=$1")
+            .bind(blocker_request)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(terminal, "failed");
 
     sqlx::query("DROP TABLE human_action_handoffs")
         .execute(db.pool())

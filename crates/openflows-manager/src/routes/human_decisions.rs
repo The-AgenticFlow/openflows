@@ -92,10 +92,13 @@ pub async fn acknowledge_human_decisions(
             "invalid human decision acknowledgment".into(),
         ));
     }
+    // Only a pending handoff is acknowledged. One that Manager has already
+    // superseded, because its request went stale before Nexus read it, must not
+    // come back as delivered.
     sqlx::query(
         "UPDATE human_action_handoffs SET status='delivered',delivered_at=now(),updated_at=now()
          WHERE decision_id = ANY($1) AND organization_id=$2 AND tenant_id=$3 AND ticket_id=$4
-           AND role='nexus' AND status <> 'delivered'",
+           AND role='nexus' AND status='pending'",
     )
     .bind(&body.decision_ids)
     .bind(scope.organization_id.0)

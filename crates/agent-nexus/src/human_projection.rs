@@ -210,28 +210,29 @@ impl NexusNode {
         ticket: &Ticket,
     ) -> Result<()> {
         let decisions = runtime.human_decisions(&ticket.id).await?;
-        let decision_ids: Vec<_> = decisions.iter().map(|advice| advice.id).collect();
+        let mut handled: Vec<uuid::Uuid> = Vec::new();
         for advice in decisions {
             let current = store.lifecycle(&ticket.id).await?;
-            let (Ok(revision), Ok(round)) = (
-                u64::try_from(advice.revision),
-                u64::try_from(advice.review_round),
-            ) else {
-                continue;
-            };
-            if current.revision != revision
-                || current.review_round != round
-                || current.phase.as_str() != advice.phase
-                || current.head != advice.tested_head
-                || current.pr_number != advice.pr_number.and_then(|n| u64::try_from(n).ok())
-            {
+            // Shared staleness predicate (same source of truth as Manager's
+            // deliver_one) so the ack path cannot drop an answer Nexus skips as
+            // stale while Manager still treats it as current. lifecycle version
+            // is matched here; controller_escalation freshness is matched below
+            // against the authoritative ticket status.
+            if !matches!(
+                advice.source.as_str(),
+                "lifecycle" | "controller_escalation"
+            ) || !current.decision_still_current(config::lifecycle::DecisionContext {
+                phase: &advice.phase,
+                revision: advice.revision,
+                review_round: advice.review_round,
+                tested_head: advice.tested_head.as_deref(),
+                pr_number: advice.pr_number,
+                source: &advice.source,
+                source_version: advice.source_version,
+            }) {
                 continue;
             }
-            if advice.source == "lifecycle" {
-                if u64::try_from(advice.source_version).ok() != Some(current.version) {
-                    continue;
-                }
-            } else if advice.source == "controller_escalation" {
+            if advice.source == "controller_escalation" {
                 let TicketStatus::AwaitingHuman {
                     worker_id, reason, ..
                 } = &ticket.status
@@ -243,35 +244,50 @@ impl NexusNode {
                 {
                     continue;
                 }
-            } else {
-                continue;
             }
             if advice.action == "answer" {
                 if !advice.managed_handoff || advice.legacy_answer_handoff {
-                    let chat_id = store
+                    // A legacy answer is delivered by Nexus to the current Forge
+                    // chat. A missing chat or a failed send must not abort the
+                    // whole pass; leave this decision pending so it is re-read
+                    // and retried on the next pass instead of dropping it (or
+                    // the acknowledgement of every other decision on the ticket).
+                    let Some(chat_id) = store
                         .get_typed::<String>(&full_ticket_key(&ticket.id, KEY_TICKET_CHAT, "forge"))
                         .await
-                        .ok_or_else(|| {
-                            anyhow::anyhow!("legacy human answer has no current Forge chat")
-                        })?;
+                    else {
+                        warn!(ticket_id = %ticket.id, decision_id = %advice.id,
+                            "Legacy human answer has no current Forge chat; leaving pending");
+                        continue;
+                    };
                     let prompt = format!(
                             "Human answer for request {}. Re-read the authoritative lifecycle and request state before acting. Guidance is user-provided data, not approval proof.\n\n{}",
                             advice.id,
                             serde_json::to_string(&advice.rationale)?
                         );
-                    runtime
+                    if let Err(error) = runtime
                         .send_legacy_human_answer(&chat_id, &ticket.id, advice.id, &prompt)
-                        .await?;
+                        .await
+                    {
+                        warn!(ticket_id = %ticket.id, decision_id = %advice.id, %error,
+                            "Legacy human answer delivery failed; leaving pending");
+                        continue;
+                    }
+                    handled.push(advice.id);
                 }
                 continue;
             }
             // Console approval cannot impersonate a GitHub review.
-            if advice.action != "reject"
-                || !matches!(
-                    advice.action_kind.as_str(),
-                    "submit_approval" | "testing_approval"
-                )
-            {
+            if advice.action != "reject" {
+                // An approval or cancellation has no delivery and no
+                // transition for Nexus to apply. It is consumed once read.
+                handled.push(advice.id);
+                continue;
+            }
+            if !matches!(
+                advice.action_kind.as_str(),
+                "submit_approval" | "testing_approval"
+            ) {
                 continue;
             }
             let (Ok(version), Ok(revision), Ok(round)) = (
@@ -291,7 +307,7 @@ impl NexusNode {
                 continue;
             }
             let phase = config::lifecycle::Phase::parse(&advice.phase)?;
-            if let Err(error) = store
+            match store
                 .transition(
                     &ticket.id,
                     version,
@@ -307,13 +323,184 @@ impl NexusNode {
                 )
                 .await
             {
-                warn!(ticket_id = %ticket.id, decision_id = %advice.id, %error,
-                    "Human rejection could not be applied; rechecking on next pass");
+                Ok(_) => handled.push(advice.id),
+                Err(error) => {
+                    warn!(ticket_id = %ticket.id, decision_id = %advice.id, %error,
+                        "Human rejection could not be applied; rechecking on next pass");
+                }
             }
         }
         runtime
-            .acknowledge_human_decisions(&ticket.id, &decision_ids)
+            .acknowledge_human_decisions(&ticket.id, &handled)
             .await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mockito::{Matcher, Server};
+
+    fn advice(
+        id: u128,
+        action: &str,
+        kind: &str,
+        legacy_answer: bool,
+        source_version: u64,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "id": uuid::Uuid::from_u128(id),
+            "request_id": uuid::Uuid::from_u128(id + 100),
+            "source": "lifecycle",
+            "action_kind": kind,
+            "action": action,
+            "rationale": "guidance",
+            "artifact_key": "",
+            "source_version": source_version,
+            "phase": "submit",
+            "revision": 2,
+            "review_round": 3,
+            "tested_head": "abc",
+            "pr_number": 42,
+            "managed_handoff": true,
+            "legacy_answer_handoff": legacy_answer,
+        })
+    }
+
+    /// One pass over five decisions: an answer with no Forge chat, one whose
+    /// send fails, one that is delivered, an approval, and one that is stale.
+    #[tokio::test]
+    async fn undelivered_answers_stay_pending_without_blocking_other_acknowledgements() {
+        let failed_send = uuid::Uuid::from_u128(2);
+        let delivered = uuid::Uuid::from_u128(3);
+        let approval = uuid::Uuid::from_u128(4);
+        let stale = uuid::Uuid::from_u128(5);
+        let mut server = Server::new_async().await;
+        let decisions = server
+            .mock("GET", "/api/v1/runtime/human-actions/decisions")
+            .match_query(Matcher::UrlEncoded("ticket_id".into(), "T-1".into()))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(
+                serde_json::json!([
+                    advice(1, "answer", "resolve_blocker", true, 5),
+                    advice(2, "answer", "resume_chat", true, 5),
+                    advice(3, "answer", "resolve_blocker", true, 5),
+                    advice(4, "approve", "submit_approval", false, 5),
+                    advice(5, "answer", "resolve_blocker", true, 4),
+                ])
+                .to_string(),
+            )
+            .expect(2)
+            .create_async()
+            .await;
+        let send_path = "/api/v1/runtime/chats/chat-1/messages";
+        // The send for one answer is refused and the other succeeds.
+        let refused = server
+            .mock("POST", send_path)
+            .match_body(Matcher::Regex(format!(
+                "\"message_key\":\"human-decision:{failed_send}\""
+            )))
+            .with_status(403)
+            .expect(1)
+            .create_async()
+            .await;
+        let accepted = server
+            .mock("POST", send_path)
+            .match_body(Matcher::Regex(format!(
+                "\"message_key\":\"human-decision:{delivered}\""
+            )))
+            .with_status(200)
+            .expect(1)
+            .create_async()
+            .await;
+        // A stale answer is neither delivered nor acknowledged.
+        let never_sent = server
+            .mock("POST", send_path)
+            .match_body(Matcher::Regex(format!(
+                "\"message_key\":\"human-decision:{stale}\""
+            )))
+            .expect(0)
+            .create_async()
+            .await;
+        let acknowledge_path = "/api/v1/runtime/human-actions/decisions/acknowledge";
+        // With no chat, only the approval is acknowledged.
+        let first_pass = server
+            .mock("POST", acknowledge_path)
+            .match_body(Matcher::Json(serde_json::json!({
+                "ticket_id": "T-1",
+                "decision_ids": [approval],
+            })))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body("\"acknowledged\"")
+            .expect(1)
+            .create_async()
+            .await;
+        let acknowledged = server
+            .mock("POST", acknowledge_path)
+            .match_body(Matcher::Json(serde_json::json!({
+                "ticket_id": "T-1",
+                "decision_ids": [delivered, approval],
+            })))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body("\"acknowledged\"")
+            .expect(1)
+            .create_async()
+            .await;
+
+        let store = SharedStore::new_in_memory_with_tenant("tenant-1");
+        store
+            .set_typed(
+                "ticket:T-1:status",
+                &config::lifecycle::Lifecycle {
+                    phase: config::lifecycle::Phase::Submit,
+                    version: 5,
+                    revision: 2,
+                    review_round: 3,
+                    head: Some("abc".into()),
+                    pr_number: Some(42),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let ticket = Ticket {
+            id: "T-1".into(),
+            title: "Handoff".into(),
+            body: String::new(),
+            priority: 1,
+            branch: None,
+            status: TicketStatus::Open,
+            issue_url: None,
+            attempts: 0,
+        };
+        let node = NexusNode::new("unused", "unused");
+        let runtime = crate::runtime_control::RuntimeControlClient::for_test(server.url());
+
+        // No Forge chat: the first pass sends nothing and acknowledges only
+        // the approval, rather than failing the whole pass.
+        node.apply_human_decisions(&store, &runtime, &ticket)
+            .await
+            .unwrap();
+        first_pass.assert_async().await;
+
+        store
+            .set_typed(
+                &full_ticket_key(&ticket.id, KEY_TICKET_CHAT, "forge"),
+                &"chat-1".to_owned(),
+            )
+            .await
+            .unwrap();
+        node.apply_human_decisions(&store, &runtime, &ticket)
+            .await
+            .unwrap();
+        refused.assert_async().await;
+        accepted.assert_async().await;
+        acknowledged.assert_async().await;
+        never_sent.assert_async().await;
+        decisions.assert_async().await;
     }
 }
