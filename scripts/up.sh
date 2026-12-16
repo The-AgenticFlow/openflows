@@ -35,8 +35,17 @@ env_get() {
     grep -E "^$1=" "$ENV_FILE" 2>/dev/null | tail -n1 | cut -d= -f2- \
         | sed -E "s/^\"(.*)\"\$/\\1/; s/^'(.*)'\$/\\1/" || true
 }
-env_set() { # env_set KEY VALUE: replace the line or append
-    if grep -qE "^$1=" "$ENV_FILE"; then sed -i "s#^$1=.*#$1=$2#" "$ENV_FILE"; else printf '%s=%s\n' "$1" "$2" >>"$ENV_FILE"; fi
+env_set() { # env_set KEY VALUE: replace the line or append. No `sed -i`: its flags differ between GNU and macOS.
+    if grep -qE "^$1=" "$ENV_FILE"; then
+        local tmp="${ENV_FILE}.tmp.$$"
+        # ENVIRON, not `awk -v`, so backslashes and `#` in the value are kept as they are.
+        ENV_SET_KEY="$1" ENV_SET_VALUE="$2" awk 'BEGIN { k = ENVIRON["ENV_SET_KEY"] "="; v = ENVIRON["ENV_SET_VALUE"] }
+            index($0, k) == 1 { print k v; next } { print }' "$ENV_FILE" >"$tmp" \
+            && cat "$tmp" >"$ENV_FILE"   # cat keeps the file's mode and owner
+        rm -f "$tmp"
+    else
+        printf '%s=%s\n' "$1" "$2" >>"$ENV_FILE"
+    fi
 }
 
 PULL=0
@@ -121,13 +130,15 @@ if [ ! -f "${ROOT}/Dockerfile.manager" ]; then
     release="$(tr -d '[:space:]' < "${ROOT}/RELEASE_VERSION" 2>/dev/null || true)"
     [ -n "$release" ] || die "No Dockerfile.manager and no RELEASE_VERSION: this is neither a checkout nor a setup kit."
     # Saved in .env.openflows so later `docker compose run manager ...` commands use the same image.
-    # An image saved by an earlier kit is replaced; a value you set to something else is kept.
-    current_image="${OPENFLOWS_MANAGER_IMAGE:-$(env_get OPENFLOWS_MANAGER_IMAGE)}"
-    case "$current_image" in
-        ""|ghcr.io/the-agenticflow/openflows-manager:*)
-            env_set OPENFLOWS_MANAGER_IMAGE "ghcr.io/the-agenticflow/openflows-manager:${release}"
-            unset OPENFLOWS_MANAGER_IMAGE ;;
-    esac
+    # An image exported in the environment always wins and is never written to the file. Otherwise an
+    # image saved by an earlier kit (ghcr.io/the-agenticflow/openflows-manager:*) is replaced by this
+    # kit's; any other saved value is kept.
+    if [ -z "${OPENFLOWS_MANAGER_IMAGE:-}" ]; then
+        case "$(env_get OPENFLOWS_MANAGER_IMAGE)" in
+            ""|ghcr.io/the-agenticflow/openflows-manager:*)
+                env_set OPENFLOWS_MANAGER_IMAGE "ghcr.io/the-agenticflow/openflows-manager:${release}" ;;
+        esac
+    fi
     if [ -z "${CONSOLE_IMAGE_TAG:-$(env_get CONSOLE_IMAGE_TAG)}" ] && [ -s "${ROOT}/CONSOLE_VERSION" ]; then
         export CONSOLE_IMAGE_TAG="$(tr -d '[:space:]' < "${ROOT}/CONSOLE_VERSION")"
     fi
@@ -141,8 +152,12 @@ if [ "$PULL" = 1 ]; then
     if [ "${#BUILD[@]}" -eq 0 ]; then "${COMPOSE[@]}" pull --ignore-pull-failures manager console; else "${COMPOSE[@]}" pull console; fi
 fi
 # A fresh install has no master key yet, so the Manager cannot start until setup has run. Start
-# what setup needs, run setup and doctor once, then start everything.
-if [ ! -s "${SECRET_DIR}/master-key" ]; then
+# what setup needs, run setup and doctor, then start everything. Setup writes the master key before it
+# has finished (a bad hook secret fails it later), so the key does not prove it completed: a marker,
+# written only after setup and doctor both pass, does. Setup is idempotent, so an install made
+# before the marker existed simply runs it once more.
+SETUP_DONE="${SECRET_DIR}/.up-setup-complete"
+if [ ! -f "$SETUP_DONE" ]; then
     printf 'First start: running one-time setup.\n'
     if [ "${#BUILD[@]}" -eq 0 ]; then "${COMPOSE[@]}" up -d coder openflows-db redis; else "${COMPOSE[@]}" up -d "${BUILD[@]}" coder openflows-db redis; fi
     coder_url="$(env_get CODER_URL)"
@@ -154,6 +169,7 @@ if [ ! -s "${SECRET_DIR}/master-key" ]; then
     printf '\n'
     "${COMPOSE[@]}" run --rm manager setup || die "Manager setup failed." "Fix the error above, then run ./scripts/up.sh again."
     "${COMPOSE[@]}" run --rm manager doctor || die "Manager doctor found problems." "Fix them, then run ./scripts/up.sh again."
+    : >"$SETUP_DONE"
 fi
 
 # Bash 3.2 (macOS) fails on the expansion of an empty array under set -u, so branch on its length.

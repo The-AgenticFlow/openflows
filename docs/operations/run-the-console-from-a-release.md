@@ -87,6 +87,8 @@ In a kit it pulls the release's Manager image (and saves its name in
 `.env.openflows`, so the Compose commands you run later use the same one) and the
 pinned Console tag. On the first start it also runs the one-time Manager `setup` and
 `doctor` for you, because the Manager cannot start before setup has created its keys.
+If either fails, fix the error it prints and run `./scripts/up.sh` again: it repeats
+both until they pass once (it records that in `.openflows/secrets/.up-setup-complete`).
 It then starts Coder, the databases, Redis, the relay, the Manager and the Console,
 waits until they answer, and prints the versions that are running:
 
