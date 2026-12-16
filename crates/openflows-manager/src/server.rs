@@ -1122,8 +1122,7 @@ pub async fn serve(
             None => std::future::pending().await,
         }
     };
-    // Durable organization-provisioning worker (startup recovery resumes
-    // unfinished org.provision operations). `None` in pure local/test mode.
+    // Resume unfinished organization provisioning after Manager restarts.
     let org_provision = state
         .services()
         .and_then(|services| services.org_provision.clone());
@@ -1176,13 +1175,14 @@ pub async fn serve(
     };
     let server = axum::serve(
         listener,
-        create_router(state).into_make_service_with_connect_info::<SocketAddr>(),
+        create_router(state.clone()).into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(shutdown);
     tokio::select! {
         result = async { server.await } => result?,
         result = connection_loop => result?,
         result = mail_loop => result?,
+        result = crate::human_handoffs::run_forever(state.clone()) => result?,
         result = org_provision_loop => result?,
         result = promotion_loop => result?,
         result = provisioner_recovery_loop => result?,

@@ -138,6 +138,18 @@ pub enum Event {
         sha: String,
     },
 }
+/// The lifecycle context an accepted human decision was recorded against.
+pub struct DecisionContext<'a> {
+    pub phase: &'a str,
+    pub revision: i64,
+    pub review_round: i64,
+    pub tested_head: Option<&'a str>,
+    pub pr_number: Option<i64>,
+    pub source: &'a str,
+    /// Lifecycle version for `lifecycle` decisions; ignored otherwise.
+    pub source_version: i64,
+}
+
 impl Lifecycle {
     /// Upgrade legacy records conservatively: unverifiable approvals never survive.
     pub fn decode(value: Option<serde_json::Value>) -> Result<Self> {
@@ -560,6 +572,35 @@ impl Lifecycle {
             && self.head.as_deref() == Some(head)
             && self.pr_decision.as_ref().is_some_and(|d| d.approved)
             && self.pr_human.as_ref().is_some_and(|d| d.approved)
+    }
+
+    /// Shared staleness predicate for an accepted human decision/answer.
+    ///
+    /// Both Manager's handoff delivery worker and Nexus's `apply_human_decisions`
+    /// acknowledgement path check whether a decision's recorded lifecycle
+    /// context is still current before acting on it. Keeping that comparison in
+    /// one place prevents the two sides from drifting, so a decision Nexus
+    /// skips as stale is never simultaneously treated as current (and
+    /// delivered) by Manager.
+    ///
+    /// `source_version` applies only to `lifecycle`-scoped decisions; for
+    /// `controller_escalation` decisions the caller resolves current ticket
+    /// escalation freshness itself and combines it with this predicate.
+    pub fn decision_still_current(&self, decision: DecisionContext<'_>) -> bool {
+        if self.phase == Phase::Done
+            || self.phase.as_str() != decision.phase
+            || self.revision != u64::try_from(decision.revision).unwrap_or(u64::MAX)
+            || self.review_round != u64::try_from(decision.review_round).unwrap_or(u64::MAX)
+            || self.head.as_deref() != decision.tested_head
+            || self.pr_number != decision.pr_number.and_then(|n| u64::try_from(n).ok())
+        {
+            return false;
+        }
+        if decision.source == "lifecycle" {
+            self.version == u64::try_from(decision.source_version).unwrap_or(u64::MAX)
+        } else {
+            true
+        }
     }
 }
 
