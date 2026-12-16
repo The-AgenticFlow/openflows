@@ -105,6 +105,10 @@ pub struct HumanDecisionAdvice {
     pub review_round: i64,
     pub tested_head: Option<String>,
     pub pr_number: Option<i64>,
+    #[serde(default)]
+    pub managed_handoff: bool,
+    #[serde(default)]
+    pub legacy_answer_handoff: bool,
 }
 
 fn default_chat_created() -> bool {
@@ -242,6 +246,31 @@ impl RuntimeControlClient {
             .json()
             .await
             .context("invalid human decisions response")
+    }
+
+    pub async fn acknowledge_human_decisions(
+        &self,
+        ticket_id: &str,
+        ids: &[uuid::Uuid],
+    ) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let response = self
+            .send_retrying_refresh(
+                reqwest::Method::POST,
+                "/api/v1/runtime/human-actions/decisions/acknowledge",
+                Some(serde_json::json!({"ticket_id": ticket_id, "decision_ids": ids})),
+                None,
+            )
+            .await?;
+        if !response.status().is_success() {
+            bail!(
+                "human decision acknowledgment returned {}",
+                response.status()
+            );
+        }
+        Ok(())
     }
 
     pub async fn heartbeat(&self) -> Result<()> {
@@ -497,6 +526,35 @@ impl RuntimeControlClient {
                 .unwrap_or("CODER_CHAT_UNAVAILABLE");
             bail!("managed chat message failed with {status} ({code})")
         }
+    }
+
+    pub async fn send_legacy_human_answer(
+        &self,
+        chat_id: &str,
+        ticket_id: &str,
+        decision_id: uuid::Uuid,
+        prompt: &str,
+    ) -> Result<()> {
+        let response = self
+            .send_retrying_refresh(
+                reqwest::Method::POST,
+                &format!("/api/v1/runtime/chats/{chat_id}/messages"),
+                Some(serde_json::json!({
+                    "message_key": format!("human-decision:{decision_id}"),
+                    "prompt": prompt,
+                    "ticket_id": ticket_id,
+                    "role": "forge",
+                })),
+                None,
+            )
+            .await?;
+        if !response.status().is_success() {
+            bail!(
+                "legacy human answer delivery returned {}",
+                response.status()
+            );
+        }
+        Ok(())
     }
 }
 
