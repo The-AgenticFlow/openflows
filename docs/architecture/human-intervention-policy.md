@@ -153,3 +153,39 @@ human gates apply; notification modes here do not implement it. Issue
 that is fixed, an event must not invent a specific blocker question. The
 architecture guide's statement that both human gates are always enforced is
 the intended design, not the behavior of the current testing reducer.
+
+## End-to-end verification
+
+The `openflows-manager` integration suite proves the request → email → Console
+decision → durable handoff → agent wake-up journey against a real PostgreSQL
+database and the authoritative lifecycle reducer. CI runs it via
+`crates/openflows-manager/scripts/run-integration-tests.sh` (the `manager-postgres`
+job); no live email account, Coder deployment, or GitHub credentials are needed.
+
+- `tests/common/intervention.rs` builds an isolated Journey: real Manager
+  services and router, the tenant lifecycle store, working runtime
+  credentials, and a mail transport that writes the exact local-capture file
+  while recording attempts and answering scripted failures.
+- `tests/human_intervention_journey.rs` covers the happy path (single accepted
+  decision that resumes the correct agent from current state) and the
+  Autopilot-versus-Hands-on event volume, asserting that mandatory gates and
+  reducer evidence are unchanged by mode and that a mid-run mode change does
+  not alter pending action requests.
+- `tests/human_intervention_failures.rs` covers mail outage/retry, restarts
+  between a transition and delivery, duplicate producers and duplicate sends,
+  replayed and conflicting responses, stale plan revisions and changed PR
+  heads, concurrent decisions, revoked membership, cross-tenant and
+  cross-principal access, and secret/provider-error non-leak into email, logs,
+  and records.
+- `tests/human_intervention_smoke.rs` is the only provider-touching test. It is
+  never run by CI; an operator enables it with `OPENFLOWS_SMOKE_SMTP_*` to
+  verify the real `SmtpTransport` against a staging or self-hosted mail
+  provider and confirm a stable `Message-ID`. Credentials are resolved through
+  the Manager secret provider and are not included in CI fixtures.
+
+A request is bound to the exact lifecycle version it was observed against; any
+commit after that version supersedes the request — and its unsent email — and
+opens a new one with a new identity, so a stale email link always re-reads
+current state and is refused. Decisions cannot manufacture a GitHub review or a
+merge; the reducer still requires SENTINEL approval, verified testing, the
+human submit approval, current PR/round, and confirmed merge evidence.
