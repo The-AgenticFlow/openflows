@@ -5,8 +5,29 @@ All notable changes to this project will be documented in this file.
 
 ## [2.0.4] - 2026-12-16
 
-**Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-2.0.3...openflows-2.0.4
+### Features
 
+- Manager: Resume agents after accepted human responses (09d5f52) (@Christiantyemele)
+
+### Bug fixes
+
+- Manager: Reschedule failed handoffs owned by Nexus (a0a2d54) (@Christiantyemele)
+- Manager: Keep retrying failed handoffs at the capped delay (8e0f76d) (@Christiantyemele)
+- Manager: Bound chat history scans and close stale handoffs (7eecef8) (@Christiantyemele)
+- Manager: Reconcile sends from before attempt tracking (1438bfa) (@Christiantyemele)
+- Manager: Reconcile human handoffs across retries and upgrades (dc56e09) (@Christiantyemele)
+
+### Chores
+
+- Runtime: Raise forge and sentinel workspace volumes to 50Gi ([#693](https://github.com/The-AgenticFlow/openflows/pull/693)) (0ba6e09) (@onelrian)
+
+
+### Contributors
+
+- @Christiantyemele
+- @onelrian
+
+**Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-2.0.3...openflows-2.0.4
 
 ## [2.0.3] - 2026-12-15
 
@@ -66,13 +87,6 @@ All notable changes to this project will be documented in this file.
 
 - Config: Format lifecycle test assertion (beef2c2) (@onelrian)
 - Sync main v2.0.2 into develop (cef7bd7) (@Christiantyemele)
-
-
-### Contributors
-
-- @Arielpetit
-- @Christiantyemele
-- @onelrian
 
 **Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-2.0.2...openflows-2.0.3
 
