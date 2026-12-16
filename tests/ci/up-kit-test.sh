@@ -63,4 +63,40 @@ PINNED="ghcr.io/the-agenticflow/openflows-manager:1.9.0@sha256:$(printf 'b%.0s' 
 run_up "$WORK/override" env OPENFLOWS_MANAGER_IMAGE="$PINNED" || fail "override start failed"
 ! grep -q '^OPENFLOWS_MANAGER_IMAGE=' "$WORK/override/.env.openflows" || fail "explicit image written to the env file"
 grep -q "Manager $PINNED" "$WORK/out" || fail "explicit image not used"
+# .env.openflows holds passwords: a rewrite must keep it private under a normal umask, and leave no copy.
+new_kit private
+chmod 600 "$WORK/private/.env.openflows"
+(umask 022; run_up "$WORK/private" env) || fail "private start failed"
+echo 1.11.0 >"$WORK/private/RELEASE_VERSION"
+(umask 022; run_up "$WORK/private" env) || fail "private rerun failed"
+[ "$(stat -c %a "$WORK/private/.env.openflows" 2>/dev/null || stat -f %Lp "$WORK/private/.env.openflows")" = 600 ] || fail "env file is no longer 0600"
+[ -z "$(ls -A "$WORK/private" | grep 'env.openflows.[A-Za-z0-9]\{6\}$')" ] || fail "temporary copy left behind"
+
+# The release's Console tag is saved so a later plain `docker compose up -d` keeps it; a tag you set is kept.
+new_kit pin
+echo 1.4.0 >"$WORK/pin/CONSOLE_VERSION"
+run_up "$WORK/pin" env || fail "pin start failed"
+grep -q '^CONSOLE_IMAGE_TAG=1.4.0$' "$WORK/pin/.env.openflows" || fail "Console tag not saved"
+echo 1.5.0 >"$WORK/pin/CONSOLE_VERSION"
+run_up "$WORK/pin" env || fail "pin switch failed"
+grep -q '^CONSOLE_IMAGE_TAG=1.5.0$' "$WORK/pin/.env.openflows" || fail "kit's own earlier tag not replaced"
+sed -i.bak 's/^CONSOLE_IMAGE_TAG=.*/CONSOLE_IMAGE_TAG=mine/' "$WORK/pin/.env.openflows"
+echo 1.6.0 >"$WORK/pin/CONSOLE_VERSION"
+run_up "$WORK/pin" env || fail "pin keep failed"
+grep -q '^CONSOLE_IMAGE_TAG=mine$' "$WORK/pin/.env.openflows" || fail "a Console tag you set was overwritten"
+
+# A manifest can supply the digests: an empty digest is allowed then, a placeholder never is.
+new_kit manifest
+sed -i.bak '/WORKSPACE_IMAGE_DIGEST/d' "$WORK/manifest/.env.openflows"
+run_up "$WORK/manifest" env && fail "an empty digest without a manifest should stop"
+echo 'OPENFLOWS_WORKSPACE_RUNTIME_MANIFEST=/run/openflows/secrets/runtime.json' >>"$WORK/manifest/.env.openflows"
+run_up "$WORK/manifest" env || { cat "$WORK/out" >&2; fail "a manifest install should start without a digest"; }
+echo 'OPENFLOWS_WORKSPACE_IMAGE_DIGEST=sha256:replace-with-your-image-digest' >>"$WORK/manifest/.env.openflows"
+run_up "$WORK/manifest" env && fail "a placeholder digest should stop even with a manifest"
+
+# From source, the Manager image is built before setup and doctor use it.
+new_kit source
+touch "$WORK/source/Dockerfile.manager"
+run_up "$WORK/source" env || fail "source start failed"
+[ "$(grep -n 'build manager' "$WORK/log" | head -1 | cut -d: -f1)" -lt "$(grep -n 'manager setup' "$WORK/log" | head -1 | cut -d: -f1)" ] || fail "Manager not built before setup"
 echo 'up.sh kit tests passed'

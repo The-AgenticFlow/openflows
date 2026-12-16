@@ -37,7 +37,9 @@ env_get() {
 }
 env_set() { # env_set KEY VALUE: replace the line or append. No `sed -i`: its flags differ between GNU and macOS.
     if grep -qE "^$1=" "$ENV_FILE"; then
-        local tmp="${ENV_FILE}.tmp.$$"
+        # mktemp creates the file 0600: .env.openflows holds passwords, so the copy must not be readable
+        # by others whatever the caller's umask is.
+        local tmp; tmp="$(mktemp "${ENV_FILE}.XXXXXX")" || return 1
         # ENVIRON, not `awk -v`, so backslashes and `#` in the value are kept as they are.
         ENV_SET_KEY="$1" ENV_SET_VALUE="$2" awk 'BEGIN { k = ENVIRON["ENV_SET_KEY"] "="; v = ENVIRON["ENV_SET_VALUE"] }
             index($0, k) == 1 { print k v; next } { print }' "$ENV_FILE" >"$tmp" \
@@ -89,12 +91,18 @@ coder_url in ${SECRET_DIR}/deployment.json to http://coder:7080 (back the file u
 fi
 
 # With the local release source the Manager reads the workspace image digest from here. The example file
-# holds a placeholder, and the Manager restarts forever when it is not a real digest.
+# holds a placeholder, and the Manager restarts forever when a set value is not a real digest. An empty
+# value is fine when a manifest supplies the digests (OPENFLOWS_WORKSPACE_RUNTIME_MANIFEST or
+# OPENFLOWS_TEMPLATE_MANIFEST), which the Manager reads from the same file.
 if [ "$(env_get OPENFLOWS_RELEASE_SOURCE)" != github ]; then
     digest="$(env_get OPENFLOWS_WORKSPACE_IMAGE_DIGEST)"
-    printf '%s' "$digest" | grep -qE '^sha256:[0-9a-f]{64}$' || die "OPENFLOWS_WORKSPACE_IMAGE_DIGEST in .env.openflows is not a real digest (${digest:-empty})." \
+    manifest="${OPENFLOWS_WORKSPACE_RUNTIME_MANIFEST:-$(env_get OPENFLOWS_WORKSPACE_RUNTIME_MANIFEST)}${OPENFLOWS_TEMPLATE_MANIFEST:-$(env_get OPENFLOWS_TEMPLATE_MANIFEST)}"
+    if [ -n "$digest" ] || [ -z "$manifest" ]; then
+        printf '%s' "$digest" | grep -qE '^sha256:[0-9a-f]{64}$' || die "OPENFLOWS_WORKSPACE_IMAGE_DIGEST in .env.openflows is not a real digest (${digest:-empty})." \
 "Use the workspace image digest listed under \"Docker images\" in the release notes of the version you run:
-OPENFLOWS_WORKSPACE_IMAGE_DIGEST=sha256:<64 hexadecimal characters>"
+OPENFLOWS_WORKSPACE_IMAGE_DIGEST=sha256:<64 hexadecimal characters>
+If a release manifest supplies the digests, set OPENFLOWS_WORKSPACE_RUNTIME_MANIFEST and leave this empty."
+    fi
 fi
 
 # The Manager container runs as the user who owns the secret files and needs
@@ -139,8 +147,16 @@ if [ ! -f "${ROOT}/Dockerfile.manager" ]; then
                 env_set OPENFLOWS_MANAGER_IMAGE "ghcr.io/the-agenticflow/openflows-manager:${release}" ;;
         esac
     fi
-    if [ -z "${CONSOLE_IMAGE_TAG:-$(env_get CONSOLE_IMAGE_TAG)}" ] && [ -s "${ROOT}/CONSOLE_VERSION" ]; then
-        export CONSOLE_IMAGE_TAG="$(tr -d '[:space:]' < "${ROOT}/CONSOLE_VERSION")"
+    # The Console tag is saved the same way, so a later plain `docker compose up -d` keeps the pin. An
+    # exported CONSOLE_IMAGE_TAG wins and is not saved. OPENFLOWS_KIT_CONSOLE_TAG remembers what the last
+    # kit wrote, so that value is replaced on a version switch and a tag you set yourself is kept.
+    if [ -z "${CONSOLE_IMAGE_TAG:-}" ] && [ -s "${ROOT}/CONSOLE_VERSION" ]; then
+        kit_tag="$(tr -d '[:space:]' < "${ROOT}/CONSOLE_VERSION")"
+        saved_tag="$(env_get CONSOLE_IMAGE_TAG)"
+        if [ -z "$saved_tag" ] || [ "$saved_tag" = "$(env_get OPENFLOWS_KIT_CONSOLE_TAG)" ]; then
+            env_set CONSOLE_IMAGE_TAG "$kit_tag"
+            env_set OPENFLOWS_KIT_CONSOLE_TAG "$kit_tag"
+        fi
     fi
     BUILD=()
     PULL=1
@@ -159,7 +175,14 @@ fi
 SETUP_DONE="${SECRET_DIR}/.up-setup-complete"
 if [ ! -f "$SETUP_DONE" ]; then
     printf 'First start: running one-time setup.\n'
-    if [ "${#BUILD[@]}" -eq 0 ]; then "${COMPOSE[@]}" up -d coder openflows-db redis; else "${COMPOSE[@]}" up -d "${BUILD[@]}" coder openflows-db redis; fi
+    if [ "${#BUILD[@]}" -eq 0 ]; then
+        "${COMPOSE[@]}" up -d coder openflows-db redis
+    else
+        # Setup and doctor run in the Manager image, so build it first: an older openflows-manager:local
+        # left from another checkout would otherwise do the setup and the checks.
+        "${COMPOSE[@]}" build manager
+        "${COMPOSE[@]}" up -d "${BUILD[@]}" coder openflows-db redis
+    fi
     coder_url="$(env_get CODER_URL)"
     printf 'Waiting for Coder'
     for _ in $(seq 1 90); do

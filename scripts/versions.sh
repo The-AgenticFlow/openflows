@@ -17,10 +17,21 @@ env_get() {
         | sed -E "s/^\"(.*)\"\$/\\1/; s/^'(.*)'\$/\\1/" || true
 }
 
+# service_id SERVICE: the running container of a Compose service. For the Console it also finds the
+# standalone openflows-console container that ./scripts/console.sh starts in its place.
+service_id() {
+    local id
+    id="$("${COMPOSE[@]}" ps -q "$1" 2>/dev/null | head -n1)"
+    if [ -z "$id" ] && [ "$1" = console ]; then
+        id="$(docker ps -q --filter name='^/openflows-console$' 2>/dev/null | head -n1)"
+    fi
+    printf '%s' "$id"
+}
+
 # running_image SERVICE: "<image reference> (<short image id>)", or "not running".
 running_image() {
     local id
-    id="$("${COMPOSE[@]}" ps -q "$1" 2>/dev/null | head -n1)"
+    id="$(service_id "$1")"
     [ -n "$id" ] || { printf 'not running'; return; }
     docker inspect --format '{{.Config.Image}} ({{slice (index (split .Image ":") 1) 0 12}})' "$id" 2>/dev/null \
         || printf 'unknown'
@@ -46,13 +57,28 @@ if [ -n "$coder_url" ]; then
     [ -z "$v" ] || coder="$v"
 fi
 
-digest="$(env_get OPENFLOWS_WORKSPACE_IMAGE_DIGEST)"
-case "$digest" in ""|sha256:0000000000*) digest="from the release manifest" ;; *) digest="${digest:0:19}..." ;; esac
+# The template release and the workspace image come from the Manager's own environment, which it read
+# when it started. The .env.openflows file may have been edited since, so it is not used here.
+manager_id="$(service_id manager)"
+manager_env() { # manager_env KEY: the value in the running Manager's environment
+    docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$manager_id" 2>/dev/null \
+        | sed -n "s/^$1=//p" | tail -n1
+}
+if [ -n "$manager_id" ]; then
+    release_name="$(manager_env OPENFLOWS_RELEASE_NAME)"; release_name="${release_name:-not set}"
+    digest="$(manager_env OPENFLOWS_WORKSPACE_IMAGE_DIGEST)"
+    if [ -n "$(manager_env OPENFLOWS_WORKSPACE_RUNTIME_MANIFEST)" ]; then digest="from the runtime manifest"
+    elif [ "$(manager_env OPENFLOWS_RELEASE_SOURCE)" = github ]; then digest="from the GitHub release"
+    elif [ -n "$digest" ]; then digest="${digest:0:19}..."
+    else digest="from the release manifest"; fi
+else
+    release_name="Manager not running"; digest="Manager not running"
+fi
 
 printf 'OpenFlows versions\n'
 printf '  %-16s %s\n' "Setup kit" "$kit"
 printf '  %-16s %s\n' "Manager" "$manager"
 printf '  %-16s %s\n' "Console" "$(running_image console)"
 printf '  %-16s %s, image %s\n' "Coder" "$coder" "$(running_image coder)"
-printf '  %-16s %s\n' "Template release" "$(env_get OPENFLOWS_RELEASE_NAME)"
+printf '  %-16s %s\n' "Template release" "$release_name"
 printf '  %-16s %s\n' "Workspace image" "$digest"

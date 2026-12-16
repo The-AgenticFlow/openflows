@@ -66,7 +66,8 @@ plain `http://localhost` also add `OPENFLOWS_AUTH_ALLOW_LOOPBACK=true`.
 Also set `OPENFLOWS_WORKSPACE_IMAGE_DIGEST` to the workspace image digest of your
 release. It is listed under "Docker images" in the release notes. The example file
 holds a placeholder, and `up.sh` stops with a message if it is not a real digest
-(`sha256:` and 64 hexadecimal characters).
+(`sha256:` and 64 hexadecimal characters). If you give the Manager a release manifest
+instead (`OPENFLOWS_WORKSPACE_RUNTIME_MANIFEST`), leave the digest empty.
 
 Note the address in `OPENFLOWS_CODER_BOOTSTRAP_EMAIL`. Setup creates the first Coder
 administrator with it (step 5).
@@ -135,7 +136,7 @@ kit, so a new kit can be extracted over the same folder.
 NEW=1.10.1
 curl -fsSLO "https://github.com/The-AgenticFlow/openflows/releases/download/openflows-${NEW}/openflows-${NEW}-setup.tar.gz"
 tar -xzf "openflows-${NEW}-setup.tar.gz" --strip-components=1
-sed -i "s/^OPENFLOWS_RELEASE_NAME=.*/OPENFLOWS_RELEASE_NAME=$(date +%F)-${NEW}/" .env.openflows
+sed -i.bak "s/^OPENFLOWS_RELEASE_NAME=.*/OPENFLOWS_RELEASE_NAME=$(date +%F)-${NEW}/" .env.openflows && rm .env.openflows.bak
 ./scripts/up.sh
 ./scripts/versions.sh
 ```
@@ -146,9 +147,17 @@ sed -i "s/^OPENFLOWS_RELEASE_NAME=.*/OPENFLOWS_RELEASE_NAME=$(date +%F)-${NEW}/"
 - **Do not change `OPENFLOWS_PUBLIC_URL` or `CODER_URL`.** Setup saves them, and
   `doctor` stops with "deployment URLs differ from saved setup state".
 - **Going back is not tested.** For a clean slate on a test machine, remove the
-  stack and its data with
-  `docker compose --env-file .env.openflows -f deployment.compose.yml down -v`
-  and start again from step 3.
+  stack and its data, and the setup state it saved in `.openflows/secrets/`,
+  then start again from step 3:
+
+  ```sh
+  docker compose --env-file .env.openflows -f deployment.compose.yml down -v
+  rm -f .openflows/secrets/{deployment.json,coder-operator-token,coder-oauth-client-secret,coder-bootstrap-password,.up-setup-complete}
+  ```
+
+  `down -v` deletes Coder's database, but those files describe the old Coder.
+  Left in place, `up.sh` skips setup and the Manager rejects the new Coder.
+  Your own secrets (the hook secret, the GitHub App key and client secret) stay.
 - **Try a different Console only.** Set `CONSOLE_IMAGE_TAG=<tag>` in
   `.env.openflows` and run `./scripts/up.sh --pull`. This is for testing; a
   release is tested with the Console it pins.
@@ -157,7 +166,7 @@ sed -i "s/^OPENFLOWS_RELEASE_NAME=.*/OPENFLOWS_RELEASE_NAME=$(date +%F)-${NEW}/"
 
 ```sh
 docker compose --env-file .env.openflows -f deployment.compose.yml down       # keep data
-docker compose --env-file .env.openflows -f deployment.compose.yml down -v    # also delete data
+docker compose --env-file .env.openflows -f deployment.compose.yml down -v    # also delete data (see "Switch versions" for the saved setup state)
 ```
 
 ## Common errors
