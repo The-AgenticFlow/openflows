@@ -62,7 +62,7 @@ variable "storage_class_name" {
 variable "storage_size" {
   description = "Size of the workspace PVC"
   type        = string
-  default     = "20Gi"
+  default     = "50Gi"
 }
 
 variable "cpu_request" {
