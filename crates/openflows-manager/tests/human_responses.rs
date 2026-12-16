@@ -714,7 +714,7 @@ async fn concurrent_submission_is_single_and_stale_head_is_rejected() {
         ("pending", "state_unavailable", true)
     );
     // The wait before the next attempt doubles each time (120 seconds on the
-    // third), and the handoff stops being retried after seven attempts.
+    // third).
     let wait: f64 = sqlx::query_scalar(
         "SELECT EXTRACT(EPOCH FROM (retry_at - now()))::float8 FROM human_action_handoffs WHERE request_id=$1",
     )
@@ -739,20 +739,28 @@ async fn concurrent_submission_is_single_and_stale_head_is_rejected() {
             .await
             .unwrap();
     assert_eq!(exhausted, ("failed".into(), 7));
-    // A failed handoff is terminal: it is not selected again when due.
+    // A failed handoff is still retried when due, at the capped wait, so an
+    // outage does not strand the answer for good.
     sqlx::query("UPDATE human_action_handoffs SET retry_at=now() WHERE request_id=$1")
         .bind(blocker_request)
         .execute(db.pool())
         .await
         .unwrap();
     drain_due_handoffs(&state).await;
-    let terminal: String =
-        sqlx::query_scalar("SELECT status FROM human_action_handoffs WHERE request_id=$1")
-            .bind(blocker_request)
-            .fetch_one(db.pool())
-            .await
-            .unwrap();
-    assert_eq!(terminal, "failed");
+    let retried: (String, i32, f64) = sqlx::query_as(
+        "SELECT status,attempts,EXTRACT(EPOCH FROM (retry_at - now()))::float8
+           FROM human_action_handoffs WHERE request_id=$1",
+    )
+    .bind(blocker_request)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(retried.0, "failed");
+    assert_eq!(retried.1, 8);
+    assert!(
+        (890.0..=900.0).contains(&retried.2),
+        "unexpected retry wait"
+    );
 
     sqlx::query("DROP TABLE human_action_handoffs")
         .execute(db.pool())

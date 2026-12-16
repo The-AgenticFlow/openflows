@@ -302,7 +302,9 @@ pub async fn enqueue(
     Ok(())
 }
 
-/// Number of delivery attempts after which a handoff becomes terminal.
+/// Number of delivery attempts after which a handoff is reported as failed.
+/// It is still retried at the capped delay: an outage or an expired credential
+/// must not strand an accepted answer for good.
 const MAX_ATTEMPTS: i32 = 7;
 
 /// Seconds to wait before the next attempt. The wait doubles with each
@@ -327,6 +329,7 @@ async fn supersede(mut tx: Transaction<'_, Postgres>, decision: Uuid) -> Result<
 /// Roll back an unsuccessful attempt and schedule the next one. Every failure
 /// after a row is selected passes through here, so a handoff whose checks keep
 /// failing yields the queue instead of being selected again on the next pass.
+/// A handoff is superseded, not abandoned, once its request goes stale.
 async fn postpone(
     pool: &PgPool,
     tx: Transaction<'_, Postgres>,
@@ -343,7 +346,7 @@ async fn postpone(
             SET status=CASE WHEN attempts + 1 >= $3 THEN 'failed' ELSE 'pending' END,
                 attempts=attempts+1,last_error=$2,
                 retry_at=now()+make_interval(secs => $4::float8),updated_at=now()
-          WHERE decision_id=$1 AND status='pending'",
+          WHERE decision_id=$1 AND status IN ('pending','failed')",
     )
     .bind(decision)
     .bind(last_error)
@@ -359,8 +362,8 @@ fn coder_unavailable(error: impl Into<ManagerError>) -> (&'static str, ManagerEr
     ("coder_chat_unavailable", error.into())
 }
 
-/// Reconcile one pending handoff. The database lock serializes workers and
-/// survives process restarts. The Coder marker reconciles a send whose commit
+/// Reconcile one due handoff, pending or failed. The database lock serializes
+/// workers and survives process restarts. The Coder marker reconciles a send whose commit
 /// was interrupted after Coder accepted it.
 pub async fn deliver_one(state: &crate::server::AppState) -> Result<bool, ManagerError> {
     let services = state
@@ -371,7 +374,7 @@ pub async fn deliver_one(state: &crate::server::AppState) -> Result<bool, Manage
     let row: Option<PendingHandoff> = sqlx::query_as(
         "SELECT h.decision_id,h.request_id,h.organization_id,h.tenant_id,h.ticket_id,h.role,h.action,h.guidance,h.attempts
            FROM human_action_handoffs h
-          WHERE h.status = 'pending' AND h.retry_at <= now()
+          WHERE h.status IN ('pending','failed') AND h.retry_at <= now()
           ORDER BY h.retry_at,h.created_at LIMIT 1 FOR UPDATE SKIP LOCKED",
     )
     .fetch_optional(&mut *tx)
