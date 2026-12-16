@@ -777,4 +777,37 @@ async fn concurrent_submission_is_single_and_stale_head_is_rejected() {
             .await
             .unwrap();
     assert_eq!(upgraded, ("nexus".into(), "pending".into()));
+
+    // A Nexus-owned handoff marked failed by an outage goes back to waiting
+    // for Nexus once its request can be read again, and yields the queue.
+    store
+        .set_typed(
+            "ticket:ticket-1:status",
+            &config::lifecycle::Lifecycle {
+                version: 12,
+                ..advanced
+            },
+        )
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE human_action_handoffs SET status='failed',attempts=7,retry_at=now()
+          WHERE request_id=$1",
+    )
+    .bind(blocker_request)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    drain_due_handoffs(&state).await;
+    let restored: (String, Option<String>, bool) = sqlx::query_as(
+        "SELECT status,last_error,retry_at > now() FROM human_action_handoffs WHERE request_id=$1",
+    )
+    .bind(blocker_request)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        (restored.0.as_str(), restored.1.as_deref(), restored.2),
+        ("pending", None, true)
+    );
 }

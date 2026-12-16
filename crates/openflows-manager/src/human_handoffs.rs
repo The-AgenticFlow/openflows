@@ -466,10 +466,13 @@ pub async fn deliver_one(state: &crate::server::AppState) -> Result<bool, Manage
     if role == "nexus" {
         // Nexus applies these decisions itself, or delivers and acknowledges a
         // legacy answer. Only a stale one needs closing here, which the check
-        // above did. Recheck later rather than on every pass.
+        // above did. A current one waits for Nexus: reschedule it, and return
+        // one marked failed by earlier state outages to pending. Leaving it due
+        // would select it on every pass ahead of later handoffs.
         sqlx::query(
-            "UPDATE human_action_handoffs SET retry_at=now()+interval '60 seconds'
-              WHERE decision_id=$1 AND status='pending'",
+            "UPDATE human_action_handoffs
+                SET status='pending',last_error=NULL,retry_at=now()+interval '60 seconds'
+              WHERE decision_id=$1 AND status IN ('pending','failed')",
         )
         .bind(decision)
         .execute(&mut *tx)
