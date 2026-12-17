@@ -163,7 +163,11 @@ impl NexusNode {
             .map(|(t, ns)| {
                 let gone = ns
                     .into_iter()
-                    .filter(|n| !open.iter().any(|(ot, on)| *ot == t && on == n))
+                    .filter(|n| {
+                        !open.iter().any(|(other_ticket, other_number)| {
+                            *other_ticket == t && other_number == n
+                        })
+                    })
                     .collect();
                 (t, gone)
             })
