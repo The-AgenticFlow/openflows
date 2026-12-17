@@ -369,6 +369,7 @@ fn controller_bootstrap_keeps_its_session_and_seeds_workers_only_locally() {
             "of_install_programs openflows openflows-harness",
             "of_load_runtime_credentials HOOK=hook_key",
             "of_register_runtime",
+            "of_install_artifact_bundle",
             "of_resolve_github_tokens",
             "of_store_git_credentials required",
             "of_sync_controller_repository https://example/repo.git",
