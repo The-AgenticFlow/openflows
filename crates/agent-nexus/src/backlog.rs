@@ -30,6 +30,8 @@ use tracing::{debug, info, warn};
 pub const KEY_BACKLOG_CLAIMS: &str = "backlog_claims";
 /// Ticket ids the gate allows to be dispatched this pass.
 pub const KEY_BACKLOG_ELIGIBLE: &str = "backlog_eligible";
+/// The last PR seen open per ticket: ticket id -> PR number.
+pub const KEY_BACKLOG_PRS: &str = "backlog_prs";
 pub const READY_LABEL_ENV: &str = "OPENFLOWS_BACKLOG_LABEL";
 pub const DEFAULT_READY_LABEL: &str = "openflows:ready";
 /// Must not exceed the Manager's per-sync limit.
@@ -266,7 +268,9 @@ pub fn progress_report(
         ..Default::default()
     };
     let with_pr = |report: &mut ProgressReport, number: Option<u64>, state: &str| {
-        if let Some(n) = number {
+        // VESSEL records 0 when it has no number; the Manager rejects a whole
+        // sync that carries it.
+        if let Some(n) = number.filter(|n| *n > 0) {
             report.pr_number = Some(n);
             report.pr_state = Some(state.to_string());
         }
@@ -661,6 +665,76 @@ impl NexusNode {
 
         store.set(KEY_TICKETS, json!(tickets)).await;
         Ok(snapshot)
+    }
+
+    /// Settle tickets whose PR left the open list without VESSEL: a person
+    /// merged or closed it on GitHub. Without this the board would show the
+    /// item in review forever, or closed without a merge, never Done.
+    pub(crate) async fn settle_tracked_prs(
+        &self,
+        store: &SharedStore,
+        client: &github::GithubRestClient,
+        (owner, repo): (&str, &str),
+        open: &[(Option<String>, u64)],
+    ) {
+        let mut tracked: BTreeMap<String, u64> =
+            store.get_typed(KEY_BACKLOG_PRS).await.unwrap_or_default();
+        let before = tracked.clone();
+        for (ticket_id, number) in open {
+            if let Some(ticket_id) = ticket_id {
+                tracked.insert(ticket_id.clone(), *number);
+            }
+        }
+        let mut tickets: Vec<Ticket> = store.get_typed(KEY_TICKETS).await.unwrap_or_default();
+        let mut changed = false;
+        for (ticket_id, number) in tracked.clone() {
+            if open.iter().any(|(_, n)| *n == number) {
+                continue;
+            }
+            let Some(ticket) = tickets
+                .iter_mut()
+                .find(|t| t.id == ticket_id && !t.status.is_terminal())
+            else {
+                tracked.remove(&ticket_id);
+                continue;
+            };
+            match client.get_pull_request(owner, repo, number).await {
+                Ok(pr) if pr.state == pocketflow_core::PrState::Merged => {
+                    info!(%ticket_id, pr_number = number, "PR was merged on GitHub");
+                    ticket.status = TicketStatus::Merged {
+                        worker_id: "nexus-reconciliation".into(),
+                        pr_number: number,
+                    };
+                }
+                // Only while the ticket waits on review: an agent reworking it
+                // may still open a replacement PR.
+                Ok(pr)
+                    if pr.state == pocketflow_core::PrState::Closed
+                        && matches!(&ticket.status, TicketStatus::Completed { .. }) =>
+                {
+                    info!(%ticket_id, pr_number = number, "PR was closed without merging");
+                    ticket.status = TicketStatus::Failed {
+                        worker_id: "nexus-reconciliation".into(),
+                        reason: format!("PR #{number} was closed without merging"),
+                        attempts: Ticket::MAX_ATTEMPTS,
+                    };
+                }
+                Ok(_) => continue,
+                Err(error) => {
+                    warn!(%error, pr_number = number, "Could not check PR outcome");
+                    continue;
+                }
+            }
+            tracked.remove(&ticket_id);
+            changed = true;
+        }
+        // Tickets first: if the pass dies in between, the PR is checked again.
+        if changed {
+            store.set(KEY_TICKETS, json!(tickets)).await;
+        }
+        if tracked != before {
+            store.set(KEY_BACKLOG_PRS, json!(tracked)).await;
+        }
     }
 
     /// Hosted mode, start of a pass: sync with the Manager and return the
