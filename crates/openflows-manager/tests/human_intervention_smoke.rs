@@ -37,12 +37,16 @@ const SMTP_CREDENTIALS_REF: &str = "OPENFLOWS_SMOKE_SMTP_CREDENTIALS_REF";
 async fn pending_delivery(db: &TestDb) -> Uuid {
     let pool = db.pool();
     let owner = insert_user(pool).await.unwrap();
-    let org = insert_organization_with_owner(pool, "smoke", owner).await.unwrap();
+    let org = insert_organization_with_owner(pool, "smoke", owner)
+        .await
+        .unwrap();
     let connection = insert_connection(pool, org, 78001).await.unwrap();
     insert_repository(pool, org, connection, 78002, "example/smoke")
         .await
         .unwrap();
-    let tenant = insert_running_tenant(pool, org, connection, 78002, "smoke").await.unwrap();
+    let tenant = insert_running_tenant(pool, org, connection, 78002, "smoke")
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO identities (id,user_id,provider,subject) VALUES ($1,$2,'github',$3)")
         .bind(uuid::Uuid::new_v4())
         .bind(owner)
@@ -125,18 +129,26 @@ async fn staging_smtp_delivers_a_stable_message_id() {
         "https://manager.example.test",
     );
     let credentials = match &config.credentials_ref {
-        Some(reference) => Some(String::from_utf8(
-            services
-                .secret_provider
-                .get(reference)
-                .await
-                .expect("SMTP credentials secret must resolve"),
-        ).unwrap()),
+        Some(reference) => Some(
+            String::from_utf8(
+                services
+                    .secret_provider
+                    .get(reference)
+                    .await
+                    .expect("SMTP credentials secret must resolve"),
+            )
+            .unwrap(),
+        ),
         None => None,
     };
     let delivery = pending_delivery(&db).await;
-    let worker = MailWorker::smtp(db.pool().clone(), &config, "https://manager.example.test", credentials)
-        .expect("SMTP transport");
+    let worker = MailWorker::smtp(
+        db.pool().clone(),
+        &config,
+        "https://manager.example.test",
+        credentials,
+    )
+    .expect("SMTP transport");
     worker.run_once().await.unwrap();
     let (status, provider_id): (String, Option<String>) = sqlx::query_as(
         "SELECT status,provider_message_id FROM human_notification_deliveries WHERE id=$1",
@@ -148,13 +160,12 @@ async fn staging_smtp_delivers_a_stable_message_id() {
     assert_eq!(status, "delivered");
     let expected = format!("<{delivery}@openflows>");
     assert_eq!(provider_id.as_deref(), Some(expected.as_str()));
-    let attempts: i32 = sqlx::query_scalar(
-        "SELECT attempts FROM human_notification_deliveries WHERE id=$1",
-    )
-    .bind(delivery)
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
+    let attempts: i32 =
+        sqlx::query_scalar("SELECT attempts FROM human_notification_deliveries WHERE id=$1")
+            .bind(delivery)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
     eprintln!(
         "staging SMTP delivered request delivery={delivery} message={expected} attempts={attempts}"
     );

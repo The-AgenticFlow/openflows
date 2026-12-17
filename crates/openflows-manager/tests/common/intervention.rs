@@ -15,7 +15,6 @@ use axum::body::{to_bytes, Body};
 use axum::http::{header, Method, Request, StatusCode};
 use axum::Router;
 use config::intervention::{ActionKind, EventType, InterventionEvent, Severity};
-use sha2::Digest;
 use config::lifecycle::{Event, Lifecycle, Phase, TransitionRecord};
 use openflows_manager::auth::csrf;
 use openflows_manager::id::WorkspaceId;
@@ -24,6 +23,7 @@ use openflows_manager::mail::{
 };
 use openflows_manager::server::{AppState, ManagerServices};
 use pocketflow_core::SharedStore;
+use sha2::Digest;
 use sqlx::PgPool;
 use std::collections::VecDeque;
 use std::path::Path;
@@ -81,22 +81,37 @@ pub fn approve(lifecycle: &mut Lifecycle, actor: &str, phase: Phase) {
 /// SENTINEL submit review, and no human decision yet.
 pub fn at_submit_gate() -> Lifecycle {
     let mut lifecycle = Lifecycle::default();
-    step(&mut lifecycle, "forge", Event::Plan { content: "# Plan".into() });
     step(
         &mut lifecycle,
         "forge",
-        Event::Move { phase: Phase::PlanReady, head: None },
+        Event::Plan {
+            content: "# Plan".into(),
+        },
+    );
+    step(
+        &mut lifecycle,
+        "forge",
+        Event::Move {
+            phase: Phase::PlanReady,
+            head: None,
+        },
     );
     approve(&mut lifecycle, "sentinel", Phase::PlanReady);
     step(
         &mut lifecycle,
         "forge",
-        Event::Move { phase: Phase::Testing, head: Some(HEAD.into()) },
+        Event::Move {
+            phase: Phase::Testing,
+            head: Some(HEAD.into()),
+        },
     );
     step(
         &mut lifecycle,
         "sentinel",
-        Event::Verified { head: HEAD.into(), task: "task-1".into() },
+        Event::Verified {
+            head: HEAD.into(),
+            task: "task-1".into(),
+        },
     );
     approve(&mut lifecycle, "sentinel", Phase::Testing);
     step(&mut lifecycle, "forge", Event::Pr { number: PR });
@@ -107,17 +122,28 @@ pub fn at_submit_gate() -> Lifecycle {
 /// The same ticket blocked by a specific external reason after plan approval.
 pub fn at_external_blocker() -> Lifecycle {
     let mut lifecycle = Lifecycle::default();
-    step(&mut lifecycle, "forge", Event::Plan { content: "# Plan".into() });
     step(
         &mut lifecycle,
         "forge",
-        Event::Move { phase: Phase::PlanReady, head: None },
+        Event::Plan {
+            content: "# Plan".into(),
+        },
+    );
+    step(
+        &mut lifecycle,
+        "forge",
+        Event::Move {
+            phase: Phase::PlanReady,
+            head: None,
+        },
     );
     approve(&mut lifecycle, "sentinel", Phase::PlanReady);
     step(
         &mut lifecycle,
         "forge",
-        Event::Block { reason: "staging credentials expired".into() },
+        Event::Block {
+            reason: "staging credentials expired".into(),
+        },
     );
     assert_eq!(lifecycle.phase, Phase::Blocked);
     lifecycle
@@ -128,8 +154,22 @@ pub fn at_external_blocker() -> Lifecycle {
 pub async fn rework_to_new_gate(journey: &Journey, ticket: &str) -> Lifecycle {
     let mut lifecycle = journey.lifecycle_for(ticket).await;
     assert_eq!(lifecycle.phase, Phase::Building);
-    step(&mut lifecycle, "forge", Event::Move { phase: Phase::Testing, head: Some("def".into()) });
-    step(&mut lifecycle, "sentinel", Event::Verified { head: "def".into(), task: "task-2".into() });
+    step(
+        &mut lifecycle,
+        "forge",
+        Event::Move {
+            phase: Phase::Testing,
+            head: Some("def".into()),
+        },
+    );
+    step(
+        &mut lifecycle,
+        "sentinel",
+        Event::Verified {
+            head: "def".into(),
+            task: "task-2".into(),
+        },
+    );
     approve(&mut lifecycle, "sentinel", Phase::Testing);
     step(&mut lifecycle, "forge", Event::Pr { number: 43 });
     approve(&mut lifecycle, "sentinel", Phase::Submit);
@@ -227,18 +267,20 @@ pub fn observation(lifecycle: &Lifecycle, ticket: &str, tenant: &str) -> serde_j
         .history
         .iter()
         .flat_map(|record| {
-            event_types(record).into_iter().map(|event_type| InterventionEvent {
-                event_type,
-                responsible_agent: record.actor.clone(),
-                actor: record.actor.clone(),
-                phase: record.to,
-                lifecycle_version: record.version,
-                revision: record.revision,
-                review_round: record.review_round,
-                tested_head: record.head.clone(),
-                pr_number: record.pr_number,
-                ..base.clone()
-            })
+            event_types(record)
+                .into_iter()
+                .map(|event_type| InterventionEvent {
+                    event_type,
+                    responsible_agent: record.actor.clone(),
+                    actor: record.actor.clone(),
+                    phase: record.to,
+                    lifecycle_version: record.version,
+                    revision: record.revision,
+                    review_round: record.review_round,
+                    tested_head: record.head.clone(),
+                    pr_number: record.pr_number,
+                    ..base.clone()
+                })
         })
         .collect();
     serde_json::json!({
@@ -393,18 +435,23 @@ impl Journey {
         let org = insert_organization_with_owner(&pool, slug, owner.0)
             .await
             .unwrap();
-        let connection = insert_connection(&pool, org, github_id)
-            .await
-            .unwrap();
-        insert_repository(&pool, org, connection, github_id, &format!("example/{slug}"))
-            .await
-            .unwrap();
+        let connection = insert_connection(&pool, org, github_id).await.unwrap();
+        insert_repository(
+            &pool,
+            org,
+            connection,
+            github_id,
+            &format!("example/{slug}"),
+        )
+        .await
+        .unwrap();
         let tenant = insert_running_tenant(&pool, org, connection, github_id, slug)
             .await
             .unwrap();
         let nexus_bearer = runtime_credential(&services, &pool, org, tenant, "nexus", 0).await;
         let forge_bearer = runtime_credential(&services, &pool, org, tenant, "forge", 1).await;
-        let owner_token = super::login_as_user(&services, github_id, &format!("{slug}-owner")).await;
+        let owner_token =
+            super::login_as_user(&services, github_id, &format!("{slug}-owner")).await;
         let store = SharedStore::new_in_memory_with_tenant(tenant.to_string());
         let state = AppState::with_services(
             store.clone(),
@@ -494,7 +541,11 @@ impl Journey {
         (status, json)
     }
 
-    pub async fn nexus_post(&self, path: &str, body: serde_json::Value) -> (StatusCode, serde_json::Value) {
+    pub async fn nexus_post(
+        &self,
+        path: &str,
+        body: serde_json::Value,
+    ) -> (StatusCode, serde_json::Value) {
         self.call(
             Method::POST,
             path,
@@ -631,10 +682,7 @@ impl Journey {
             .unwrap();
         let csrf = csrf::for_session(&session.access_token);
         (
-            format!(
-                "of_session={}; of_csrf={csrf}",
-                session.access_token
-            ),
+            format!("of_session={}; of_csrf={csrf}", session.access_token),
             csrf,
         )
     }
@@ -665,11 +713,7 @@ impl Journey {
     /// The rejection path of Nexus's `apply_human_decisions`: revalidate the
     /// advice against the current lifecycle, then apply it through the
     /// authoritative reducer under the observed version.
-    pub async fn nexus_apply_rejection(
-        &self,
-        ticket: &str,
-        request: Uuid,
-    ) -> Option<Lifecycle> {
+    pub async fn nexus_apply_rejection(&self, ticket: &str, request: Uuid) -> Option<Lifecycle> {
         let (_, decisions) = self.nexus_decisions(ticket).await;
         let advice = decisions
             .iter()

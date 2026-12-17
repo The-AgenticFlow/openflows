@@ -38,13 +38,12 @@ async fn delivery_states(journey: &Journey, ticket: &str) -> Vec<(String, i32, O
 }
 
 async fn attempt_statuses(journey: &Journey, delivery: Uuid) -> Vec<String> {
-    let mut statuses: Vec<String> = sqlx::query_scalar(
-        "SELECT status FROM human_notification_attempts WHERE delivery_id=$1",
-    )
-    .bind(delivery)
-    .fetch_all(&journey.pool)
-    .await
-    .unwrap();
+    let mut statuses: Vec<String> =
+        sqlx::query_scalar("SELECT status FROM human_notification_attempts WHERE delivery_id=$1")
+            .bind(delivery)
+            .fetch_all(&journey.pool)
+            .await
+            .unwrap();
     statuses.sort();
     statuses
 }
@@ -82,7 +81,10 @@ async fn mail_outage_retries_the_same_delivery_and_keeps_the_request() {
         failures.extend([SendFailure::Transient, SendFailure::Transient]);
     }
     journey.mail.run_once().await.unwrap();
-    assert_eq!(delivery_states(&journey, TICKET).await, [("pending".into(), 1, Some("MAIL_TEMPORARY_FAILURE".into()))]);
+    assert_eq!(
+        delivery_states(&journey, TICKET).await,
+        [("pending".into(), 1, Some("MAIL_TEMPORARY_FAILURE".into()))]
+    );
     assert!(journey.capture.captured().is_empty());
     // The retry waits for its backoff; nothing is sent before then.
     journey.deliver_all_mail().await;
@@ -100,7 +102,10 @@ async fn mail_outage_retries_the_same_delivery_and_keeps_the_request() {
         .await
         .unwrap();
     journey.deliver_all_mail().await;
-    assert_eq!(delivery_states(&journey, TICKET).await, [("delivered".into(), 3, None)]);
+    assert_eq!(
+        delivery_states(&journey, TICKET).await,
+        [("delivered".into(), 3, None)]
+    );
     assert_eq!(
         attempt_statuses(&journey, delivery).await,
         ["delivered", "retry", "retry"]
@@ -109,14 +114,26 @@ async fn mail_outage_retries_the_same_delivery_and_keeps_the_request() {
     // The request outlives the outage and is still decidable.
     assert_eq!(journey.requests(TICKET).await[0].status, "pending");
     let accepted = journey
-        .decide(&format!("Bearer {}", journey.owner_token), request, "approve", "")
+        .decide(
+            &format!("Bearer {}", journey.owner_token),
+            request,
+            "approve",
+            "",
+        )
         .await;
     assert_eq!(accepted.0, StatusCode::OK);
 
     // A permanent provider failure is terminal for the mail, not for the gate.
-    journey.set_lifecycle_for(BLOCKER, &at_external_blocker()).await;
+    journey
+        .set_lifecycle_for(BLOCKER, &at_external_blocker())
+        .await;
     assert_eq!(journey.observe(BLOCKER).await.1, "ok");
-    journey.capture.failures.lock().unwrap().push_back(SendFailure::Permanent);
+    journey
+        .capture
+        .failures
+        .lock()
+        .unwrap()
+        .push_back(SendFailure::Permanent);
     journey.deliver_all_mail().await;
     assert_eq!(
         delivery_states(&journey, BLOCKER).await,
@@ -130,7 +147,14 @@ async fn mail_outage_retries_the_same_delivery_and_keeps_the_request() {
     // delivery. Another worker does not send while the lease is live, and
     // sends exactly once after it expires.
     let mut lifecycle = journey.lifecycle_for(TICKET).await;
-    step(&mut lifecycle, "forge", Event::Move { phase: Phase::Building, head: None });
+    step(
+        &mut lifecycle,
+        "forge",
+        Event::Move {
+            phase: Phase::Building,
+            head: None,
+        },
+    );
     journey.set_lifecycle_for(TICKET, &lifecycle).await;
     rework_to_new_gate(&journey, TICKET).await;
     assert_eq!(journey.observe(TICKET).await.1, "ok");
@@ -148,7 +172,11 @@ async fn mail_outage_retries_the_same_delivery_and_keeps_the_request() {
     .await
     .unwrap();
     journey.deliver_all_mail().await;
-    assert_eq!(journey.capture.attempts(), 4, "a live lease blocks a second send");
+    assert_eq!(
+        journey.capture.attempts(),
+        4,
+        "a live lease blocks a second send"
+    );
     sqlx::query("UPDATE human_notification_deliveries SET lease_expires_at=now()-interval '1 second' WHERE id=$1")
         .bind(claimed)
         .execute(&journey.pool)
@@ -174,11 +202,21 @@ async fn mail_outage_retries_the_same_delivery_and_keeps_the_request() {
     .await
     .unwrap();
     journey.deliver_all_mail().await;
-    assert_eq!(journey.capture.attempts(), 5, "an exhausted delivery is not sent again");
+    assert_eq!(
+        journey.capture.attempts(),
+        5,
+        "an exhausted delivery is not sent again"
+    );
     let exhausted_row = journey.deliveries(TICKET).await;
     let exhausted_row = exhausted_row.iter().find(|d| d.id == exhausted).unwrap();
-    assert_eq!((exhausted_row.status.as_str(), exhausted_row.attempts, exhausted_row.error_code.as_deref()),
-        ("failed", 8, Some("MAIL_ATTEMPTS_EXHAUSTED")));
+    assert_eq!(
+        (
+            exhausted_row.status.as_str(),
+            exhausted_row.attempts,
+            exhausted_row.error_code.as_deref()
+        ),
+        ("failed", 8, Some("MAIL_ATTEMPTS_EXHAUSTED"))
+    );
     // No outage advanced the lifecycle or answered either gate.
     assert!(!journey.lifecycle_for(TICKET).await.merge_ready("abc"));
     assert_eq!(journey.requests(BLOCKER).await[0].status, "pending");
@@ -196,10 +234,20 @@ async fn stale_requests_and_replayed_responses_never_advance_or_merge() {
 
     // The agent moved on (new plan revision) before the human answered.
     let mut moved = gate.clone();
-    step(&mut moved, "forge", Event::Move { phase: Phase::Building, head: None });
+    step(
+        &mut moved,
+        "forge",
+        Event::Move {
+            phase: Phase::Building,
+            head: None,
+        },
+    );
     journey.set_lifecycle_for(TICKET, &moved).await;
     let stale = journey.decide(&owner, request, "approve", "").await;
-    assert_eq!((stale.0, stale.1["error"]["code"].as_str()), (StatusCode::CONFLICT, Some("ACTION_STALE")));
+    assert_eq!(
+        (stale.0, stale.1["error"]["code"].as_str()),
+        (StatusCode::CONFLICT, Some("ACTION_STALE"))
+    );
     assert!(journey.handoff(request).await.is_none());
     let decisions: i64 = sqlx::query_scalar("SELECT count(*) FROM human_action_decisions")
         .fetch_one(&journey.pool)
@@ -231,24 +279,50 @@ async fn stale_requests_and_replayed_responses_never_advance_or_merge() {
 
     // A rejection is accepted, but the lifecycle changes before Nexus reads
     // it. The handoff is superseded and the answer is never applied.
-    let accepted = journey.decide(&owner, current, "reject", "Rework before merge").await;
+    let accepted = journey
+        .decide(&owner, current, "reject", "Rework before merge")
+        .await;
     assert_eq!(accepted.0, StatusCode::OK);
     let mut advanced = new_gate.clone();
     step(&mut advanced, "forge", Event::Pr { number: 43 });
     journey.set_lifecycle_for(TICKET, &advanced).await;
-    assert!(openflows_manager::human_handoffs::deliver_one(&journey.state).await.unwrap());
+    assert!(
+        openflows_manager::human_handoffs::deliver_one(&journey.state)
+            .await
+            .unwrap()
+    );
     let handoff = journey.handoff(current).await.unwrap();
-    assert_eq!((handoff.status.as_str(), handoff.delivered_chat_id.as_ref()), ("superseded", None));
+    assert_eq!(
+        (handoff.status.as_str(), handoff.delivered_chat_id.as_ref()),
+        ("superseded", None)
+    );
     let (_, advice) = journey.nexus_decisions(TICKET).await;
-    assert!(advice.iter().any(|a| a["request_id"] == current.to_string()), "the decision record is durable");
-    assert!(journey.nexus_apply_rejection(TICKET, current).await.is_none());
+    assert!(
+        advice
+            .iter()
+            .any(|a| a["request_id"] == current.to_string()),
+        "the decision record is durable"
+    );
+    assert!(journey
+        .nexus_apply_rejection(TICKET, current)
+        .await
+        .is_none());
     let after = journey.lifecycle_for(TICKET).await;
     assert_eq!(after.version, advanced.version);
-    assert_eq!(after.phase, Phase::Submit, "a stale answer does not move the lifecycle");
+    assert_eq!(
+        after.phase,
+        Phase::Submit,
+        "a stale answer does not move the lifecycle"
+    );
     assert!(after.pr_human.is_none() && !after.merge_ready("def"));
     // Acknowledging a superseded handoff does not resurrect it.
     let decision = journey.requests(TICKET).await;
-    let decision = decision.iter().find(|r| r.id == current).unwrap().decision_id.unwrap();
+    let decision = decision
+        .iter()
+        .find(|r| r.id == current)
+        .unwrap()
+        .decision_id
+        .unwrap();
     journey.nexus_acknowledge(TICKET, &[decision]).await;
     assert_eq!(journey.handoff(current).await.unwrap().status, "superseded");
 }
@@ -268,23 +342,24 @@ async fn concurrent_decisions_accept_exactly_one() {
         journey.decide(&owner, request, "approve", ""),
         journey.decide(&admin, request, "reject", "Not ready"),
     );
-    let statuses: std::collections::BTreeSet<u16> = [a.0.as_u16(), b.0.as_u16()].into_iter().collect();
+    let statuses: std::collections::BTreeSet<u16> =
+        [a.0.as_u16(), b.0.as_u16()].into_iter().collect();
     assert_eq!(statuses, [200, 409].into_iter().collect());
     let loser = if a.0 == StatusCode::CONFLICT { &a } else { &b };
     assert_eq!(loser.1["error"]["code"], "ACTION_STALE");
-    let decisions: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM human_action_decisions WHERE request_id=$1",
-    )
-    .bind(request)
-    .fetch_one(&journey.pool)
-    .await
-    .unwrap();
+    let decisions: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM human_action_decisions WHERE request_id=$1")
+            .bind(request)
+            .fetch_one(&journey.pool)
+            .await
+            .unwrap();
     assert_eq!(decisions, 1);
-    let handoffs: i64 = sqlx::query_scalar("SELECT count(*) FROM human_action_handoffs WHERE request_id=$1")
-        .bind(request)
-        .fetch_one(&journey.pool)
-        .await
-        .unwrap();
+    let handoffs: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM human_action_handoffs WHERE request_id=$1")
+            .bind(request)
+            .fetch_one(&journey.pool)
+            .await
+            .unwrap();
     assert_eq!(handoffs, 1);
     let row = journey.requests(TICKET).await;
     assert_eq!(row[0].status, "resolved");
@@ -303,7 +378,10 @@ async fn revoked_membership_stops_mail_and_decisions_but_keeps_the_gate() {
     let settings = journey
         .call(
             Method::PATCH,
-            &format!("/api/v1/organizations/{}/tenants/{}/notifications", journey.org, journey.tenant),
+            &format!(
+                "/api/v1/organizations/{}/tenants/{}/notifications",
+                journey.org, journey.tenant
+            ),
             Some(&owner),
             Some(serde_json::json!({"mode": "autopilot", "primary_user_id": admin})),
         )
@@ -330,20 +408,36 @@ async fn revoked_membership_stops_mail_and_decisions_but_keeps_the_gate() {
         [("cancelled".into(), 1, Some("RECIPIENT_INELIGIBLE".into()))]
     );
     assert!(journey.capture.captured().is_empty());
-    assert_eq!(journey.requests(TICKET).await[0].status, "pending", "no email is no approval");
+    assert_eq!(
+        journey.requests(TICKET).await[0].status,
+        "pending",
+        "no email is no approval"
+    );
 
     // The removed member can neither see nor answer the request.
     let removed = format!("Bearer {admin_token}");
     let path = journey.action_path(request);
     // Membership, not the signed-in identity, decides: both are refused.
-    let seen = journey.call(Method::GET, &path, Some(&removed), None).await.0;
+    let seen = journey
+        .call(Method::GET, &path, Some(&removed), None)
+        .await
+        .0;
     let answered = journey.decide(&removed, request, "approve", "").await.0;
-    assert!(seen == StatusCode::NOT_FOUND || seen == StatusCode::FORBIDDEN, "{seen}");
-    assert!(answered == StatusCode::NOT_FOUND || answered == StatusCode::FORBIDDEN, "{answered}");
+    assert!(
+        seen == StatusCode::NOT_FOUND || seen == StatusCode::FORBIDDEN,
+        "{seen}"
+    );
+    assert!(
+        answered == StatusCode::NOT_FOUND || answered == StatusCode::FORBIDDEN,
+        "{answered}"
+    );
     assert_eq!(journey.requests(TICKET).await[0].status, "pending");
     // An remaining admin still can.
     let (status, page) = journey.call(Method::GET, &path, Some(&owner), None).await;
-    assert_eq!((status, page["status"].as_str()), (StatusCode::OK, Some("pending")));
+    assert_eq!(
+        (status, page["status"].as_str()),
+        (StatusCode::OK, Some("pending"))
+    );
     let decided = journey.decide(&owner, request, "approve", "").await;
     assert_eq!(decided.0, StatusCode::OK);
 }
@@ -364,14 +458,27 @@ async fn cross_tenant_and_cross_principal_access_is_denied() {
     // Tenant B's admin follows the link or calls the API of tenant A.
     for (method, suffix, body) in [
         (Method::GET, "", None),
-        (Method::POST, "/decisions", Some(serde_json::json!({"action":"approve"}))),
+        (
+            Method::POST,
+            "/decisions",
+            Some(serde_json::json!({"action":"approve"})),
+        ),
     ] {
         let response = a
-            .call(method.clone(), &format!("{}{suffix}", a.action_path(request)), Some(&outsider), body)
+            .call(
+                method.clone(),
+                &format!("{}{suffix}", a.action_path(request)),
+                Some(&outsider),
+                body,
+            )
             .await;
         assert_eq!(response.0, StatusCode::NOT_FOUND, "{suffix}");
     }
-    assert_eq!(journey_decisions(&a, request).await, 0, "nothing was accepted for A");
+    assert_eq!(
+        journey_decisions(&a, request).await,
+        0,
+        "nothing was accepted for A"
+    );
     // The same organization, but a tenant the request does not belong to.
     let wrong_tenant = format!(
         "/api/v1/organizations/{}/tenants/{}/human-actions/{request}",
@@ -379,7 +486,9 @@ async fn cross_tenant_and_cross_principal_access_is_denied() {
     );
     let owner = format!("Bearer {}", a.owner_token);
     assert_eq!(
-        a.call(Method::GET, &wrong_tenant, Some(&owner), None).await.0,
+        a.call(Method::GET, &wrong_tenant, Some(&owner), None)
+            .await
+            .0,
         StatusCode::NOT_FOUND
     );
     // A runtime credential is not a human session, and the reverse.
@@ -388,29 +497,62 @@ async fn cross_tenant_and_cross_principal_access_is_denied() {
     let human = format!("Bearer {}", a.owner_token);
     let reconcile = "/api/v1/runtime/human-actions/reconcile";
     let decisions = "/api/v1/runtime/human-actions/decisions?ticket_id=T-663-f";
-    assert_eq!(a.call(Method::GET, &a.action_path(request), Some(&nexus), None).await.0, StatusCode::UNAUTHORIZED);
-    assert_eq!(a.decide(&nexus, request, "approve", "").await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        a.call(Method::GET, &a.action_path(request), Some(&nexus), None)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        a.decide(&nexus, request, "approve", "").await.0,
+        StatusCode::UNAUTHORIZED
+    );
     let (status, body) = a.call(Method::GET, decisions, Some(&human), None).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED, "a human session is not a runtime: {body}");
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "a human session is not a runtime: {body}"
+    );
     // With a well-formed fact, so only the credential can be the reason.
     let fact = observation(&at_submit_gate(), TICKET, &a.tenant.to_string());
-    let (status, body) = a.call(Method::POST, reconcile, Some(&human), Some(fact.clone())).await;
+    let (status, body) = a
+        .call(Method::POST, reconcile, Some(&human), Some(fact.clone()))
+        .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
     // Only Nexus may observe or read advice; another workspace role may not.
-    let (status, _) = a.call(Method::POST, reconcile, Some(&forge), Some(fact)).await;
+    let (status, _) = a
+        .call(Method::POST, reconcile, Some(&forge), Some(fact))
+        .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(a.call(Method::GET, decisions, Some(&forge), None).await.0, StatusCode::FORBIDDEN);
-    assert!(a.call(Method::GET, decisions, None, None).await.0.is_client_error());
+    assert_eq!(
+        a.call(Method::GET, decisions, Some(&forge), None).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert!(a
+        .call(Method::GET, decisions, None, None)
+        .await
+        .0
+        .is_client_error());
     // A tenant's runtime cannot carry another tenant's identity in a fact.
     let other = observation(&at_submit_gate(), "T-1", &b.tenant.to_string());
     // The request is refused as invalid, and no tenant is changed by it.
-    assert_eq!(a.nexus_post(reconcile, other).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        a.nexus_post(reconcile, other).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
     assert!(b.requests("T-1").await.is_empty() && a.requests("T-1").await.is_empty());
     // Observing a ticket id creates state only in the runtime's own tenant.
     let foreign_ticket = observation(&at_submit_gate(), "T-663-f", &a.tenant.to_string());
-    assert_eq!(a.nexus_post(reconcile, foreign_ticket).await.0, StatusCode::OK);
+    assert_eq!(
+        a.nexus_post(reconcile, foreign_ticket).await.0,
+        StatusCode::OK
+    );
     assert!(b.requests("T-663-f").await.is_empty());
-    assert_eq!(a.requests(TICKET).await.len(), 1, "the same gate is not duplicated");
+    assert_eq!(
+        a.requests(TICKET).await.len(),
+        1,
+        "the same gate is not duplicated"
+    );
 }
 
 async fn journey_decisions(journey: &Journey, request: Uuid) -> i64 {
@@ -451,15 +593,23 @@ async fn coder_send(
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default()
         .to_owned();
-    mock.seen_credentials.lock().unwrap().push(credential.clone());
+    mock.seen_credentials
+        .lock()
+        .unwrap()
+        .push(credential.clone());
     mock.posts.lock().unwrap().push(body);
     if mock.fail.load(std::sync::atomic::Ordering::SeqCst) {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
-            axum::Json(serde_json::json!({"error": format!("provider rejected credential {credential}") })),
+            axum::Json(
+                serde_json::json!({"error": format!("provider rejected credential {credential}") }),
+            ),
         );
     }
-    (StatusCode::OK, axum::Json(serde_json::json!({"message": {"id": 1}})))
+    (
+        StatusCode::OK,
+        axum::Json(serde_json::json!({"message": {"id": 1}})),
+    )
 }
 
 #[derive(Clone)]
@@ -500,7 +650,10 @@ async fn secrets_and_provider_errors_stay_out_of_email_logs_and_records() {
     ] {
         assert!(std::env::var_os(key).is_none(), "{key} must not be set");
     }
-    assert_ne!(std::env::var("OPENFLOWS_MAIL_TRANSPORT").as_deref(), Ok("smtp"));
+    assert_ne!(
+        std::env::var("OPENFLOWS_MAIL_TRANSPORT").as_deref(),
+        Ok("smtp")
+    );
 
     let db = TestDb::new().await.unwrap();
     db.migrate().await.unwrap();
@@ -520,21 +673,36 @@ async fn secrets_and_provider_errors_stay_out_of_email_logs_and_records() {
     // A mail provider failure is logged by code, never by provider text.
     let request = at_gate(&journey).await;
     let _ = request;
-    journey.capture.failures.lock().unwrap().push_back(SendFailure::Transient);
+    journey
+        .capture
+        .failures
+        .lock()
+        .unwrap()
+        .push_back(SendFailure::Transient);
     journey.mail.run_once().await.unwrap();
 
     // A blocker answer is handed to FORGE. Coder fails with a body that
     // echoes the credential it was given.
-    journey.set_lifecycle_for(BLOCKER, &at_external_blocker()).await;
+    journey
+        .set_lifecycle_for(BLOCKER, &at_external_blocker())
+        .await;
     assert_eq!(journey.observe(BLOCKER).await.1, "ok");
     journey.deliver_all_mail().await;
     let blocker = pending(&journey, BLOCKER, "resolve_blocker").await;
     let answered = journey
-        .decide(&owner, blocker, "answer", "Rotate the <staging> credentials first")
+        .decide(
+            &owner,
+            blocker,
+            "answer",
+            "Rotate the <staging> credentials first",
+        )
         .await;
     assert_eq!(answered.0, StatusCode::OK);
     let stored = journey.handoff(blocker).await.unwrap();
-    assert_eq!(stored.guidance, "Rotate the ‹staging› credentials first", "markup is neutralised");
+    assert_eq!(
+        stored.guidance, "Rotate the ‹staging› credentials first",
+        "markup is neutralised"
+    );
     assert_eq!(stored.role, "forge");
 
     let mock = std::sync::Arc::new(MockCoder::default());
@@ -569,12 +737,14 @@ async fn secrets_and_provider_errors_stay_out_of_email_logs_and_records() {
         .put(operator, b"operator-canary")
         .await
         .unwrap();
-    sqlx::query("INSERT INTO coder_user_links(user_id,coder_url,coder_user_id) VALUES($1,$2,'owner-coder')")
-        .bind(journey.owner.0)
-        .bind(&coder_url)
-        .execute(&journey.pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO coder_user_links(user_id,coder_url,coder_user_id) VALUES($1,$2,'owner-coder')",
+    )
+    .bind(journey.owner.0)
+    .bind(&coder_url)
+    .execute(&journey.pool)
+    .await
+    .unwrap();
     sqlx::query("UPDATE tenants SET owner_user_id=$2 WHERE id=$1")
         .bind(journey.tenant)
         .bind(journey.owner.0)
@@ -607,14 +777,25 @@ async fn secrets_and_provider_errors_stay_out_of_email_logs_and_records() {
     .unwrap();
 
     // Provider outage: the handoff is retried, and only a code is recorded.
-    assert!(openflows_manager::human_handoffs::deliver_one(&journey.state).await.unwrap());
+    assert!(
+        openflows_manager::human_handoffs::deliver_one(&journey.state)
+            .await
+            .unwrap()
+    );
     let failed = journey.handoff(blocker).await.unwrap();
     assert_eq!(
-        (failed.status.as_str(), failed.attempts, failed.last_error.as_deref()),
+        (
+            failed.status.as_str(),
+            failed.attempts,
+            failed.last_error.as_deref()
+        ),
         ("pending", 1, Some("coder_chat_unavailable"))
     );
     let credential = mock.seen_credentials.lock().unwrap()[0].clone();
-    assert!(credential.starts_with("Bearer "), "the stand-in saw a real credential");
+    assert!(
+        credential.starts_with("Bearer "),
+        "the stand-in saw a real credential"
+    );
 
     // The provider recovers and the sanitized answer reaches the agent once.
     mock.fail.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -623,7 +804,11 @@ async fn secrets_and_provider_errors_stay_out_of_email_logs_and_records() {
         .execute(&journey.pool)
         .await
         .unwrap();
-    assert!(openflows_manager::human_handoffs::deliver_one(&journey.state).await.unwrap());
+    assert!(
+        openflows_manager::human_handoffs::deliver_one(&journey.state)
+            .await
+            .unwrap()
+    );
     assert_eq!(journey.handoff(blocker).await.unwrap().status, "delivered");
     // One failing send during the outage, one after recovery.
     let message;
@@ -644,7 +829,10 @@ async fn secrets_and_provider_errors_stay_out_of_email_logs_and_records() {
     journey.deliver_all_mail().await;
     let emails = journey.capture.captured().join("\n");
     // CRLF in a ticket id is stripped, so it cannot forge a header line.
-    assert!(!emails.lines().any(|line| line.starts_with("Bcc:")), "{emails}");
+    assert!(
+        !emails.lines().any(|line| line.starts_with("Bcc:")),
+        "{emails}"
+    );
     assert!(!emails.contains("\r\nBcc:"), "{emails}");
     assert!(!emails.contains("\r\n\r\nT-663-f\r\n"));
 
@@ -656,7 +844,10 @@ async fn secrets_and_provider_errors_stay_out_of_email_logs_and_records() {
         "operator-canary".to_owned(),
     ];
     let logs = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
-    assert!(logs.contains("coder_chat_unavailable"), "outcome codes are logged");
+    assert!(
+        logs.contains("coder_chat_unavailable"),
+        "outcome codes are logged"
+    );
     assert!(logs.contains("MAIL_TEMPORARY_FAILURE"));
     let mut records = String::new();
     for (table, column) in [

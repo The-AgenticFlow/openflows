@@ -44,7 +44,12 @@ async fn evidence(journey: &Journey, ticket: &str) -> serde_json::Value {
     let lifecycle = journey.lifecycle_for(ticket).await;
     let mut handoffs = Vec::new();
     for request in &requests {
-        handoffs.push(journey.handoff(request.id).await.map(|row| (row.status, row.attempts)));
+        handoffs.push(
+            journey
+                .handoff(request.id)
+                .await
+                .map(|row| (row.status, row.attempts)),
+        );
     }
     serde_json::json!({
         "ticket": ticket,
@@ -63,7 +68,12 @@ async fn evidence(journey: &Journey, ticket: &str) -> serde_json::Value {
 
 /// The decision endpoint as the Console action page calls it: a browser
 /// session cookie, with or without the session-bound CSRF token.
-async fn console_submit(journey: &Journey, path: &str, cookie: &str, csrf: Option<&str>) -> StatusCode {
+async fn console_submit(
+    journey: &Journey,
+    path: &str,
+    cookie: &str,
+    csrf: Option<&str>,
+) -> StatusCode {
     let mut request = Request::builder()
         .method(Method::POST)
         .uri(format!("{path}/decisions"))
@@ -75,7 +85,13 @@ async fn console_submit(journey: &Journey, path: &str, cookie: &str, csrf: Optio
     journey
         .router
         .clone()
-        .oneshot(request.body(Body::from(r#"{"action":"reject","rationale":"Tests fail on empty input"}"#)).unwrap())
+        .oneshot(
+            request
+                .body(Body::from(
+                    r#"{"action":"reject","rationale":"Tests fail on empty input"}"#,
+                ))
+                .unwrap(),
+        )
         .await
         .unwrap()
         .status()
@@ -89,7 +105,10 @@ async fn happy_path_accepts_one_decision_and_resumes_the_agent_from_current_stat
     let journey = Journey::new(&db, "journey-happy", 66301).await;
     let owner = format!("Bearer {}", journey.owner_token);
     let lifecycle = at_submit_gate();
-    assert!(!lifecycle.merge_ready("abc"), "the human submit gate is closed");
+    assert!(
+        !lifecycle.merge_ready("abc"),
+        "the human submit gate is closed"
+    );
     journey.set_lifecycle_for(TICKET, &lifecycle).await;
 
     // Nexus observes the committed state. Concurrent duplicate observations
@@ -113,18 +132,28 @@ async fn happy_path_accepts_one_decision_and_resumes_the_agent_from_current_stat
     .await
     .unwrap();
     assert_eq!(created, 1);
-    assert_eq!(journey.lifecycle_for(TICKET).await.version, lifecycle.version);
+    assert_eq!(
+        journey.lifecycle_for(TICKET).await.version,
+        lifecycle.version
+    );
 
     // The mail worker delivers once, to the provider-verified address.
     journey.deliver_all_mail().await;
     let deliveries = journey.deliveries(TICKET).await;
-    assert_eq!((deliveries[0].status.as_str(), deliveries[0].attempts), ("delivered", 1));
+    assert_eq!(
+        (deliveries[0].status.as_str(), deliveries[0].attempts),
+        ("delivered", 1)
+    );
     assert_eq!(
         deliveries[0].provider_message_id.as_deref(),
         Some(format!("<{}@openflows>", deliveries[0].id).as_str())
     );
     assert_eq!(journey.capture.attempts(), 1);
-    let link = format!("{}/o/journey-happy/actions/{}", common::intervention::PUBLIC_URL, request);
+    let link = format!(
+        "{}/o/journey-happy/actions/{}",
+        common::intervention::PUBLIC_URL,
+        request
+    );
     let [email] = <[String; 1]>::try_from(journey.capture.captured()).unwrap();
     assert!(email.contains("To: journey-happy@example.test\r\n"));
     assert!(email.contains("Subject: OpenFlows: Your action is needed — T-663\r\n"));
@@ -138,58 +167,81 @@ async fn happy_path_accepts_one_decision_and_resumes_the_agent_from_current_stat
     // Console authentication. The action page's data endpoint rejects
     // anonymous callers and shows the pending request to an admin.
     let path = journey.action_path(request);
-    assert_eq!(journey.call(Method::GET, &path, None, None).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        journey.call(Method::GET, &path, None, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
     let (status, page) = journey.call(Method::GET, &path, Some(&owner), None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!((page["status"].as_str(), page["handoff_status"].as_str()), (Some("pending"), None));
+    assert_eq!(
+        (page["status"].as_str(), page["handoff_status"].as_str()),
+        (Some("pending"), None)
+    );
     // A browser session is a signed-in human, but a mutation without its
     // CSRF token is refused and leaves the request pending.
     let (cookie, csrf) = journey.browser(journey.owner).await;
-    assert_eq!(console_submit(&journey, &path, &cookie, None).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        console_submit(&journey, &path, &cookie, None).await,
+        StatusCode::UNAUTHORIZED
+    );
     assert_eq!(journey.requests(TICKET).await[0].status, "pending");
 
     // The human rejects with a rationale through the browser session. The
     // response is durable advice; it is not a GitHub review or a transition.
-    assert_eq!(console_submit(&journey, &path, &cookie, Some(&csrf)).await, StatusCode::OK);
+    assert_eq!(
+        console_submit(&journey, &path, &cookie, Some(&csrf)).await,
+        StatusCode::OK
+    );
     let requests = journey.requests(TICKET).await;
     assert_eq!(requests[0].status, "resolved");
     let decision = requests[0].decision_id.unwrap();
-    let decisions: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM human_action_decisions WHERE request_id=$1",
-    )
-    .bind(request)
-    .fetch_one(&journey.pool)
-    .await
-    .unwrap();
+    let decisions: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM human_action_decisions WHERE request_id=$1")
+            .bind(request)
+            .fetch_one(&journey.pool)
+            .await
+            .unwrap();
     assert_eq!(decisions, 1, "exactly one accepted decision");
-    assert_eq!(journey.lifecycle_for(TICKET).await.version, lifecycle.version);
+    assert_eq!(
+        journey.lifecycle_for(TICKET).await.version,
+        lifecycle.version
+    );
     let handoff = journey.handoff(request).await.unwrap();
     assert_eq!(
-        (handoff.role.as_str(), handoff.action.as_str(), handoff.status.as_str()),
+        (
+            handoff.role.as_str(),
+            handoff.action.as_str(),
+            handoff.status.as_str()
+        ),
         ("nexus", "reject", "pending")
     );
     assert_eq!(handoff.guidance, "Tests fail on empty input");
 
     // A replayed response is the same decision; a different one is stale.
-    let replay = journey.decide(&owner, request, "reject", "Tests fail on empty input").await;
+    let replay = journey
+        .decide(&owner, request, "reject", "Tests fail on empty input")
+        .await;
     assert_eq!(replay.1["decision_id"], decision.to_string());
     let conflicting = journey.decide(&owner, request, "approve", "").await;
     assert_eq!(
         (conflicting.0, conflicting.1["error"]["code"].as_str()),
         (StatusCode::CONFLICT, Some("ACTION_STALE"))
     );
-    let decisions: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM human_action_decisions WHERE request_id=$1",
-    )
-    .bind(request)
-    .fetch_one(&journey.pool)
-    .await
-    .unwrap();
+    let decisions: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM human_action_decisions WHERE request_id=$1")
+            .bind(request)
+            .fetch_one(&journey.pool)
+            .await
+            .unwrap();
     assert_eq!(decisions, 1);
 
     // Manager's handoff worker does not deliver a Nexus-owned decision; it
     // leaves it for Nexus to read.
-    assert!(openflows_manager::human_handoffs::deliver_one(&journey.state).await.unwrap());
+    assert!(
+        openflows_manager::human_handoffs::deliver_one(&journey.state)
+            .await
+            .unwrap()
+    );
     assert_eq!(journey.handoff(request).await.unwrap().status, "pending");
 
     // Nexus wakes, reads the advice, and applies the rejection through the
@@ -201,13 +253,26 @@ async fn happy_path_accepts_one_decision_and_resumes_the_agent_from_current_stat
     assert_eq!(advice[0]["action"], "reject");
     assert_eq!(advice[0]["managed_handoff"], true);
     assert_eq!(advice[0]["artifact_key"], gate_artifact(&lifecycle));
-    let resumed = journey.nexus_apply_rejection(TICKET, request).await.unwrap();
-    assert_eq!(resumed.phase, Phase::Building, "a rejection returns the work to FORGE");
-    assert_eq!(resumed.feedback.as_deref(), Some("Tests fail on empty input"));
+    let resumed = journey
+        .nexus_apply_rejection(TICKET, request)
+        .await
+        .unwrap();
+    assert_eq!(
+        resumed.phase,
+        Phase::Building,
+        "a rejection returns the work to FORGE"
+    );
+    assert_eq!(
+        resumed.feedback.as_deref(),
+        Some("Tests fail on empty input")
+    );
     assert!(resumed.pr_human.is_none() && resumed.pr_decision.is_none());
     assert!(!resumed.merge_ready("abc"));
     assert_eq!(resumed.history.last().unwrap().actor, "human");
-    assert_eq!(journey.nexus_acknowledge(TICKET, &[decision]).await, StatusCode::OK);
+    assert_eq!(
+        journey.nexus_acknowledge(TICKET, &[decision]).await,
+        StatusCode::OK
+    );
     assert_eq!(journey.handoff(request).await.unwrap().status, "delivered");
 
     // The request is resolved. A stale email link cannot answer it again.
@@ -226,12 +291,20 @@ async fn happy_path_accepts_one_decision_and_resumes_the_agent_from_current_stat
     assert_eq!(requests[1].artifact_key, gate_artifact(&gate));
     assert_eq!(requests[0].status, "resolved");
     let emails = journey.capture.captured();
-    assert_eq!(journey.capture.attempts(), 2, "{}", journey.capture.captured().len());
+    assert_eq!(
+        journey.capture.attempts(),
+        2,
+        "{}",
+        journey.capture.captured().len()
+    );
     assert!(emails[1].contains(&format!("/o/journey-happy/actions/{}", second)));
     assert!(!emails[1].contains(&request.to_string()));
     let old_page = journey.call(Method::GET, &path, Some(&owner), None).await.1;
     assert_eq!(
-        (old_page["status"].as_str(), old_page["handoff_status"].as_str()),
+        (
+            old_page["status"].as_str(),
+            old_page["handoff_status"].as_str()
+        ),
         (Some("resolved"), Some("delivered"))
     );
 
@@ -242,7 +315,10 @@ async fn happy_path_accepts_one_decision_and_resumes_the_agent_from_current_stat
     assert_eq!(journey.handoff(second).await.unwrap().role, "nexus");
     let (_, advice) = journey.nexus_decisions(TICKET).await;
     assert_eq!(advice[0]["action"], "approve");
-    assert_eq!(journey.nexus_acknowledge(TICKET, &[approval]).await, StatusCode::OK);
+    assert_eq!(
+        journey.nexus_acknowledge(TICKET, &[approval]).await,
+        StatusCode::OK
+    );
     let unchanged = journey.lifecycle_for(TICKET).await;
     assert_eq!(unchanged.version, gate.version);
     assert!(unchanged.pr_human.is_none());
@@ -251,7 +327,11 @@ async fn happy_path_accepts_one_decision_and_resumes_the_agent_from_current_stat
         unchanged
             .apply(
                 "vessel",
-                Event::Merged { number: 43, head: "def".into(), sha: "sha".into() },
+                Event::Merged {
+                    number: 43,
+                    head: "def".into(),
+                    sha: "sha".into()
+                },
                 1
             )
             .is_err(),
@@ -263,10 +343,17 @@ async fn happy_path_accepts_one_decision_and_resumes_the_agent_from_current_stat
     assert_eq!(report["lifecycle"]["version"], gate.version);
     assert_eq!(report["requests"][0][2], "resolved");
     assert_eq!(report["requests"][1][2], "resolved");
-    assert_eq!(report["handoffs"], serde_json::json!([["delivered", 0], ["delivered", 0]]));
+    assert_eq!(
+        report["handoffs"],
+        serde_json::json!([["delivered", 0], ["delivered", 0]])
+    );
     assert_eq!(report["deliveries"][0][3], 1);
     let text = report.to_string();
-    for secret in [&journey.owner_token, &journey.nexus_bearer, &journey.forge_bearer] {
+    for secret in [
+        &journey.owner_token,
+        &journey.nexus_bearer,
+        &journey.forge_bearer,
+    ] {
         assert!(!secret.is_empty() && !text.contains(secret));
     }
 }
@@ -293,7 +380,10 @@ async fn set_mode(journey: &Journey, mode: &str) -> StatusCode {
     journey
         .call(
             Method::PATCH,
-            &format!("/api/v1/organizations/{}/tenants/{}/notifications", journey.org, journey.tenant),
+            &format!(
+                "/api/v1/organizations/{}/tenants/{}/notifications",
+                journey.org, journey.tenant
+            ),
             Some(&format!("Bearer {}", journey.owner_token)),
             Some(serde_json::json!({"mode": mode})),
         )
@@ -311,10 +401,18 @@ async fn walk(mode: &str, github_id: i64) -> ModeReport {
     // A workspace runtime credential is not a human session and cannot
     // change the mode.
     let runtime = format!("Bearer {}", journey.forge_bearer);
-    let path = format!("/api/v1/organizations/{}/tenants/{}/notifications", journey.org, journey.tenant);
+    let path = format!(
+        "/api/v1/organizations/{}/tenants/{}/notifications",
+        journey.org, journey.tenant
+    );
     assert_eq!(
         journey
-            .call(Method::PATCH, &path, Some(&runtime), Some(serde_json::json!({"mode":"autopilot"})))
+            .call(
+                Method::PATCH,
+                &path,
+                Some(&runtime),
+                Some(serde_json::json!({"mode":"autopilot"}))
+            )
             .await
             .0,
         StatusCode::UNAUTHORIZED
@@ -325,11 +423,38 @@ async fn walk(mode: &str, github_id: i64) -> ModeReport {
     let mut lifecycle = Lifecycle::default();
     // (actor, phase to approve, event)
     let steps = [
-        ("forge", None, Some(Event::Plan { content: "# Plan".into() })),
-        ("forge", None, Some(Event::Move { phase: Phase::PlanReady, head: None })),
+        (
+            "forge",
+            None,
+            Some(Event::Plan {
+                content: "# Plan".into(),
+            }),
+        ),
+        (
+            "forge",
+            None,
+            Some(Event::Move {
+                phase: Phase::PlanReady,
+                head: None,
+            }),
+        ),
         ("sentinel", Some(Phase::PlanReady), None),
-        ("forge", None, Some(Event::Move { phase: Phase::Testing, head: Some("abc".into()) })),
-        ("sentinel", None, Some(Event::Verified { head: "abc".into(), task: "task-1".into() })),
+        (
+            "forge",
+            None,
+            Some(Event::Move {
+                phase: Phase::Testing,
+                head: Some("abc".into()),
+            }),
+        ),
+        (
+            "sentinel",
+            None,
+            Some(Event::Verified {
+                head: "abc".into(),
+                task: "task-1".into(),
+            }),
+        ),
         ("sentinel", Some(Phase::Testing), None),
         ("forge", None, Some(Event::Pr { number: 42 })),
         ("sentinel", Some(Phase::Submit), None),
@@ -346,8 +471,19 @@ async fn walk(mode: &str, github_id: i64) -> ModeReport {
     // The blocked ticket is also observed at each committed state.
     let mut blocked = Lifecycle::default();
     for (actor, event) in [
-        ("forge", Event::Plan { content: "# Plan".into() }),
-        ("forge", Event::Move { phase: Phase::PlanReady, head: None }),
+        (
+            "forge",
+            Event::Plan {
+                content: "# Plan".into(),
+            },
+        ),
+        (
+            "forge",
+            Event::Move {
+                phase: Phase::PlanReady,
+                head: None,
+            },
+        ),
     ] {
         step(&mut blocked, actor, event);
         commit(&journey, BLOCKER, &blocked).await;
@@ -357,14 +493,23 @@ async fn walk(mode: &str, github_id: i64) -> ModeReport {
     step(
         &mut blocked,
         "forge",
-        Event::Block { reason: "staging credentials expired".into() },
+        Event::Block {
+            reason: "staging credentials expired".into(),
+        },
     );
     commit(&journey, BLOCKER, &blocked).await;
-    assert_eq!(serde_json::to_value(&blocked).unwrap(), serde_json::to_value(at_external_blocker()).unwrap());
+    assert_eq!(
+        serde_json::to_value(&blocked).unwrap(),
+        serde_json::to_value(at_external_blocker()).unwrap()
+    );
     let before_flip = journey.requests(TICKET).await;
 
     // The mode changes mid-run. Pending action requests are unaffected.
-    let flipped = if mode == "hands_on" { "autopilot" } else { "hands_on" };
+    let flipped = if mode == "hands_on" {
+        "autopilot"
+    } else {
+        "hands_on"
+    };
     assert_eq!(set_mode(&journey, flipped).await, StatusCode::OK);
     let after_flip = journey.requests(TICKET).await;
     assert_eq!(after_flip.len(), before_flip.len());
@@ -372,7 +517,14 @@ async fn walk(mode: &str, github_id: i64) -> ModeReport {
     // SENTINEL's review, are both untouched by the mode change.
     assert_eq!(after_flip[0].status, "superseded");
     assert_eq!(after_flip[1].status, "pending");
-    step(&mut lifecycle, "vessel", Event::ReconcileMerged { number: 42, sha: "sha-1".into() });
+    step(
+        &mut lifecycle,
+        "vessel",
+        Event::ReconcileMerged {
+            number: 42,
+            sha: "sha-1".into(),
+        },
+    );
     journey.set_lifecycle_for(TICKET, &lifecycle).await;
     assert_eq!(journey.observe(TICKET).await.1, "ok");
     journey.deliver_all_mail().await;
@@ -410,7 +562,11 @@ async fn walk(mode: &str, github_id: i64) -> ModeReport {
 }
 
 fn count(report: &ModeReport, kind: &str) -> usize {
-    report.deliveries.iter().filter(|(k, _, _)| k == kind).count()
+    report
+        .deliveries
+        .iter()
+        .filter(|(k, _, _)| k == kind)
+        .count()
 }
 
 #[tokio::test]
@@ -423,21 +579,40 @@ async fn modes_change_message_volume_but_neither_gates_nor_evidence() {
         // one when the PR is published, its successor after SENTINEL's submit
         // review, and the external blocker.
         assert_eq!(report.requests.len(), 3, "{:?}", report.requests);
-        let submits: Vec<_> = report.requests.iter().filter(|r| r.1 == "submit_approval").collect();
+        let submits: Vec<_> = report
+            .requests
+            .iter()
+            .filter(|r| r.1 == "submit_approval")
+            .collect();
         // A request is bound to one lifecycle version: SENTINEL's review
         // supersedes the request opened at PR publication and opens a new one
         // for the same artifact. Completion then supersedes that one too.
         assert_eq!(submits.len(), 2, "{:?}", report.requests);
         assert_eq!(submits[0].2, submits[1].2);
         assert_eq!(submits[0].3, "superseded");
-        assert_eq!(report.requests.iter().find(|r| r.1 == "resolve_blocker").unwrap().3, "pending");
+        assert_eq!(
+            report
+                .requests
+                .iter()
+                .find(|r| r.1 == "resolve_blocker")
+                .unwrap()
+                .3,
+            "pending"
+        );
         for (ticket, kind) in [(TICKET, "submit_approval"), (BLOCKER, "resolve_blocker")] {
-            assert!(report.requests.iter().any(|r| r.0 == ticket && r.1 == kind), "{:?}", report.requests);
+            assert!(
+                report.requests.iter().any(|r| r.0 == ticket && r.1 == kind),
+                "{:?}",
+                report.requests
+            );
         }
         // ...and send the same action mail and one completion summary.
         assert_eq!(count(report, "required_action"), 3, "{}", report.mode);
         assert_eq!(count(report, "completion_summary"), 1, "{}", report.mode);
-        assert!(report.deliveries.iter().all(|(_, status, error)| status == "delivered" && error.is_empty()));
+        assert!(report
+            .deliveries
+            .iter()
+            .all(|(_, status, error)| status == "delivered" && error.is_empty()));
         // Mandatory gates and evidence: the same state is reached in both modes.
         assert_eq!(report.gate_lifecycle["version"], 8);
         assert_eq!(report.gate_lifecycle["plan_decision"]["approved"], true);
