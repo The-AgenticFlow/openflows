@@ -138,14 +138,16 @@ if [ ! -f "${ROOT}/Dockerfile.manager" ]; then
     release="$(tr -d '[:space:]' < "${ROOT}/RELEASE_VERSION" 2>/dev/null || true)"
     [ -n "$release" ] || die "No Dockerfile.manager and no RELEASE_VERSION: this is neither a checkout nor a setup kit."
     # Saved in .env.openflows so later `docker compose run manager ...` commands use the same image.
-    # An image exported in the environment always wins and is never written to the file. Otherwise an
-    # image saved by an earlier kit (ghcr.io/the-agenticflow/openflows-manager:*) is replaced by this
-    # kit's; any other saved value is kept.
+    # An image exported in the environment always wins and is never written to the file.
+    # OPENFLOWS_KIT_MANAGER_IMAGE remembers what the last kit wrote: that value is replaced on a version
+    # switch, while any other saved value (a tag or tag@digest you pinned yourself) is kept.
     if [ -z "${OPENFLOWS_MANAGER_IMAGE:-}" ]; then
-        case "$(env_get OPENFLOWS_MANAGER_IMAGE)" in
-            ""|ghcr.io/the-agenticflow/openflows-manager:*)
-                env_set OPENFLOWS_MANAGER_IMAGE "ghcr.io/the-agenticflow/openflows-manager:${release}" ;;
-        esac
+        kit_image="ghcr.io/the-agenticflow/openflows-manager:${release}"
+        saved_image="$(env_get OPENFLOWS_MANAGER_IMAGE)"
+        if [ -z "$saved_image" ] || [ "$saved_image" = "$(env_get OPENFLOWS_KIT_MANAGER_IMAGE)" ]; then
+            env_set OPENFLOWS_MANAGER_IMAGE "$kit_image"
+            env_set OPENFLOWS_KIT_MANAGER_IMAGE "$kit_image"
+        fi
     fi
     # The Console tag is saved the same way, so a later plain `docker compose up -d` keeps the pin. An
     # exported CONSOLE_IMAGE_TAG wins and is not saved. OPENFLOWS_KIT_CONSOLE_TAG remembers what the last

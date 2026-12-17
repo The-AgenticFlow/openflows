@@ -57,6 +57,16 @@ grep -q 'manager setup' "$WORK/log" || fail "setup not retried"
 grep -q 'manager doctor' "$WORK/log" || fail "doctor not retried"
 [ -e "$WORK/retry/.openflows/secrets/.up-setup-complete" ] || fail "marker missing after success"
 
+# An image you pinned in the env file (a tag or tag@digest of the same repository) is kept; one a kit wrote is replaced.
+new_kit filepin
+PINNED_FILE="ghcr.io/the-agenticflow/openflows-manager:1.9.0@sha256:$(printf 'c%.0s' $(seq 1 64))"
+printf 'OPENFLOWS_MANAGER_IMAGE=%s\n' "$PINNED_FILE" >>"$WORK/filepin/.env.openflows"
+run_up "$WORK/filepin" env || fail "file pin start failed"
+grep -qF "OPENFLOWS_MANAGER_IMAGE=$PINNED_FILE" "$WORK/filepin/.env.openflows" || fail "an image pinned in the env file was overwritten"
+printf 'OPENFLOWS_MANAGER_IMAGE=ghcr.io/the-agenticflow/openflows-manager:1.9.0\n' >>"$WORK/filepin/.env.openflows"
+run_up "$WORK/filepin" env || fail "plain tag pin start failed"
+grep -q '^OPENFLOWS_MANAGER_IMAGE=ghcr.io/the-agenticflow/openflows-manager:1.9.0$' "$WORK/filepin/.env.openflows" || fail "a plain tag pinned in the env file was overwritten"
+
 # An image exported in the environment wins and is not written to the file.
 new_kit override
 PINNED="ghcr.io/the-agenticflow/openflows-manager:1.9.0@sha256:$(printf 'b%.0s' $(seq 1 64))"
