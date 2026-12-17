@@ -202,3 +202,19 @@ async fn a_failed_lookup_keeps_the_card_in_review_until_it_succeeds() {
         TicketStatus::Merged { pr_number: 9, .. }
     ));
 }
+
+#[tokio::test]
+async fn a_pr_merged_before_the_gate_first_sees_it_still_reaches_done() {
+    // FORGE publishes PR 9; the next pass records it at its start, then
+    // `sync_open_prs` prunes the already merged PR before the gate runs.
+    let mut h = Harness::new(in_review(), &[(9, "closed", true)]).await;
+    h.open(&[9]).await;
+    h.node.track_open_prs(&h.store).await;
+    h.open(&[]).await;
+    let unsettled = h.pass().await;
+    assert!(unsettled.is_empty());
+    assert!(matches!(
+        h.status(),
+        TicketStatus::Merged { pr_number: 9, .. }
+    ));
+}

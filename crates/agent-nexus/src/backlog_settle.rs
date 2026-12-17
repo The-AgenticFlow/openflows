@@ -67,29 +67,13 @@ impl NexusNode {
         (owner, repo): (&str, &str),
         tickets: &mut [Ticket],
     ) -> HashMap<String, u64> {
-        let open: Vec<(String, u64)> = store
-            .get_typed::<Vec<serde_json::Value>>(KEY_PENDING_PRS)
-            .await
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|p| {
-                Some((
-                    p.get("ticket_id")?.as_str()?.to_string(),
-                    p.get("number")?.as_u64()?,
-                ))
-            })
-            .collect();
+        let open = pending_prs(store).await;
         let mut tracked: Tracked = store
             .get_typed(KEY_BACKLOG_OPEN_PRS)
             .await
             .unwrap_or_default();
         let before = tracked.clone();
-        for (ticket_id, number) in &open {
-            tracked
-                .entry(ticket_id.clone())
-                .or_default()
-                .insert(*number);
-        }
+        add_open(&mut tracked, &open);
 
         let mut changed = false;
         for (ticket_id, numbers) in tracked.clone() {
@@ -176,6 +160,21 @@ impl NexusNode {
         first_numbers(&pending)
     }
 
+    /// Record the PRs FORGE has published so far. This runs at the start of a
+    /// pass, before `sync_open_prs` prunes merged PRs from `pending_prs`: a PR
+    /// merged before the gate first sees it must still be checked later.
+    pub(crate) async fn track_open_prs(&self, store: &SharedStore) {
+        let mut tracked: Tracked = store
+            .get_typed(KEY_BACKLOG_OPEN_PRS)
+            .await
+            .unwrap_or_default();
+        let before = tracked.clone();
+        add_open(&mut tracked, &pending_prs(store).await);
+        if tracked != before {
+            store.set(KEY_BACKLOG_OPEN_PRS, json!(tracked)).await;
+        }
+    }
+
     /// What became of one PR that left the open list. A merge is recorded in the
     /// ticket's lifecycle first; if that fails the outcome stays unknown.
     async fn pr_outcome(
@@ -235,6 +234,31 @@ async fn record_merge(
             .await?;
     }
     Ok(())
+}
+
+/// The (ticket id, PR number) pairs currently in `pending_prs`.
+async fn pending_prs(store: &SharedStore) -> Vec<(String, u64)> {
+    store
+        .get_typed::<Vec<serde_json::Value>>(KEY_PENDING_PRS)
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|p| {
+            Some((
+                p.get("ticket_id")?.as_str()?.to_string(),
+                p.get("number")?.as_u64()?,
+            ))
+        })
+        .collect()
+}
+
+fn add_open(tracked: &mut Tracked, open: &[(String, u64)]) {
+    for (ticket_id, number) in open {
+        tracked
+            .entry(ticket_id.clone())
+            .or_default()
+            .insert(*number);
+    }
 }
 
 fn first_numbers(tracked: &Tracked) -> HashMap<String, u64> {

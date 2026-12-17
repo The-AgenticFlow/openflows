@@ -587,11 +587,14 @@ impl NexusNode {
         if owner.is_empty() || repo_name.is_empty() {
             return Ok(IssueSnapshot::default());
         }
+        let hosted = self.runtime_control.is_some();
+        if hosted {
+            self.track_open_prs(store).await;
+        }
 
         let token = self.github_api_token().await?;
 
         let client = github::GithubRestClient::new(&token);
-        let hosted = self.runtime_control.is_some();
         let listed = if hosted {
             client.list_open_issues(owner, repo_name).await
         } else {
