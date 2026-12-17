@@ -29,7 +29,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tracing::{debug, error, info, warn};
 
 pub mod a2a;
+mod backlog;
 pub mod hooks;
+mod human_projection;
+mod pr_discovery;
 mod role_traits;
 pub(crate) use role_traits::RoleTraits;
 mod lore;
@@ -81,18 +84,17 @@ fn is_ci_setup_ticket(ticket: &Ticket) -> bool {
         || ticket.id.starts_with("T-CI-")
 }
 
-fn has_ci_setup_ticket(tickets: &[Ticket]) -> bool {
-    tickets.iter().any(is_ci_setup_ticket)
-}
-
 fn is_synthetic_ci_setup_ticket(ticket: &Ticket) -> bool {
     ticket.id == CI_SETUP_TICKET_ID || ticket.id.starts_with("T-CI-")
 }
 
-fn ci_setup_ticket_active(tickets: &[Ticket]) -> bool {
+fn ci_setup_ticket_active(
+    tickets: &[Ticket],
+    eligible: &std::collections::HashSet<String>,
+) -> bool {
     tickets
         .iter()
-        .any(|t| is_ci_setup_ticket(t) && t.is_assignable())
+        .any(|t| is_ci_setup_ticket(t) && backlog::dispatchable(t, eligible))
 }
 
 /// Attempt to normalize an unrecognized STATUS.json status to a known canonical status.
@@ -481,68 +483,6 @@ Before significant work, read the relevant skill file to understand the workflow
         )
     }
 
-    async fn sync_issues(&self, store: &SharedStore, owner: &str, repo_name: &str) -> Result<()> {
-        if owner.is_empty() || repo_name.is_empty() {
-            return Ok(());
-        }
-
-        let token = self.github_api_token().await?;
-
-        let client = github::GithubRestClient::new(&token);
-        let gh_issues = match client.list_open_issues(owner, repo_name).await {
-            Ok(issues) => issues,
-            Err(e) => {
-                if self.runtime_control.is_some() {
-                    return Err(e.context("GitHub issue API request failed"));
-                }
-                warn!(error = %e, "GitHub API request failed during issue sync");
-                return Ok(());
-            }
-        };
-
-        let mut tickets: Vec<Ticket> = store.get_typed(KEY_TICKETS).await.unwrap_or_default();
-
-        for issue in &gh_issues {
-            if issue.pull_request.is_some() {
-                continue;
-            }
-
-            let ticket_id = format!("T-{:03}", issue.number);
-            if let Some(existing) = tickets.iter().find(|t| t.id == ticket_id) {
-                // Preserve the current status, including AwaitingHuman. Escalation
-                // is a deliberate terminal-for-humans state — a human must drive
-                // recovery via `openflows tenant clean --name <tenant>` (which
-                // resets AwaitingHuman/Failed tickets to Open). Re-fetching the
-                // same ticket from the GitHub issue list on every sync pass must
-                // NOT silently reopen it, otherwise the controller will retry
-                // escalated work on every poll and repeat failed provisioning
-                // and notifications indefinitely.
-                debug!(
-                    ticket_id = %existing.id,
-                    status = ?existing.status,
-                    "Ticket already tracked; preserving status during issue sync"
-                );
-                continue;
-            }
-
-            info!(ticket_id, title = %issue.title, "Synced new ticket from GitHub issue");
-
-            tickets.push(Ticket {
-                id: ticket_id,
-                title: issue.title.clone(),
-                body: issue.body.clone().unwrap_or_default(),
-                priority: 0,
-                branch: None,
-                status: TicketStatus::Open,
-                issue_url: Some(issue.html_url.clone()),
-                attempts: 0,
-            });
-        }
-
-        store.set(KEY_TICKETS, json!(tickets)).await;
-        Ok(())
-    }
-
     async fn sync_open_prs(&self, store: &SharedStore, owner: &str, repo_name: &str) -> Result<()> {
         if owner.is_empty() || repo_name.is_empty() {
             return Ok(());
@@ -794,23 +734,9 @@ Before significant work, read the relevant skill file to understand the workflow
                     }
                 }
 
-                info!(
-                    pr_number = pr.number,
-                    ticket_id = ?pr.ticket_id,
-                    title = %pr.title,
-                    "Discovered untracked open PR on GitHub — adding to pending_prs"
-                );
-                new_prs.push(pr);
-                pending_prs.push(json!({
-                    "number": pr.number,
-                    "ticket_id": pr.ticket_id,
-                    "head_sha": pr.head_sha,
-                    "head_branch": pr.head_branch,
-                    "base_branch": pr.base_branch,
-                    "title": pr.title,
-                    "mergeable": pr.mergeable,
-                    "has_conflicts": pr.has_conflicts(),
-                }));
+                if pr_discovery::track_pr(&mut pending_prs, pr) {
+                    new_prs.push(pr);
+                }
             }
         }
 
@@ -1131,24 +1057,9 @@ Before significant work, read the relevant skill file to understand the workflow
             .unwrap_or_default();
         let template_name = Self::template_name_for_worker(worker_id);
         let workspace_name = Self::workspace_name_for_ticket(worker_id, ticket_id);
-        // Resolve the CLI backend for this worker's role from the registry,
-        // then resolve a matching host binary to bind-mount into the workspace.
-        // This works for any CLI (claude, codex, aider, goose, ...) — the binary
-        // is bind-mounted read-only and symlinked onto PATH so the agent spawn
-        // (sh -c <cli> ...) finds it without waiting for the module's installer.
-        let cli_name = self
-            .load_registry()
-            .ok()
-            .and_then(|reg| {
-                let base_id = reg.normalize_agent_id(worker_id);
-                reg.get(base_id).map(|e| e.cli.clone())
-            })
-            .unwrap_or_else(|| "claude".to_string());
-        let host_cli_binary = coder_client::resolve_host_cli_binary(&cli_name);
-
         info!(
             worker_id,
-            ticket_id, template_name, cli = %cli_name, "Provisioning Coder workspace for worker"
+            ticket_id, template_name, "Provisioning Coder workspace for worker"
         );
 
         let coder_url: Option<String> = store.get_typed("coder_url").await;
@@ -1165,10 +1076,6 @@ Before significant work, read the relevant skill file to understand the workflow
         let branch = Self::workspace_branch_for(worker_id, &pending_prs, ticket_id);
         let a2a_pair_token = Self::register_a2a_pair_token(store, worker_id, ticket_id).await?;
 
-        // Note: The openflows-forge template expects the dev binaries via the
-        // Terraform variable `TF_VAR_dev_binary_host_path` (not workspace parameters). Providing it this
-        // variable allows the template's SessionStart script to mount and copy the correct CLI
-        // binaries from the host machine. Avoid passing misaligned workspace parameters.
         let request = CreateWorkspaceRequest {
             template_name,
             name: workspace_name,
@@ -1189,11 +1096,6 @@ Before significant work, read the relevant skill file to understand the workflow
                 }),
             }),
         };
-        // Inject the Terraform variable the template reads.
-        if !host_cli_binary.is_empty() {
-            std::env::set_var("TF_VAR_dev_binary_host_path", &host_cli_binary);
-        }
-
         let workspace = client.create_workspace(&request).await?;
         store
             .set(
@@ -2402,9 +2304,8 @@ Use `openflows-harness` for all coordination:
                         lifecycle.plan_decision.as_ref().is_some_and(|d| d.approved)
                     };
                     if reviewed {
-                        // TODO(human-testing-review): add a human testing gate here
-                        // when implemented. SENTINEL approval is sufficient for now.
-                        // Preserve the decision; do not spawn another reviewer.
+                        // Preserve the decision; do not spawn another reviewer. In
+                        // testing, submit notifies FORGE once the human decides.
                         let key = format!(
                             "ticket:{}:gate_notified:{}:{}:{}",
                             ticket.id,
@@ -2412,7 +2313,7 @@ Use `openflows-harness` for all coordination:
                             lifecycle.revision,
                             lifecycle.review_round
                         );
-                        if store.get(&key).await.is_none() {
+                        if !testing && store.get(&key).await.is_none() {
                             if let Some(chat) = store
                                 .get_typed::<String>(&full_ticket_key(
                                     &ticket.id,
@@ -2421,11 +2322,8 @@ Use `openflows-harness` for all coordination:
                                 ))
                                 .await
                             {
-                                let prompt = if testing {
-                                    "Testing review gates passed. Read `openflows-harness status get`; proceed only in submit. Push the assigned branch. If no PR is recorded, run `openflows-harness pr create --repo OWNER/REPO --base BASE --head BRANCH --title TITLE --body BODY` with a descriptive Markdown body; it creates/finds and records the PR. Use the task's target base or repository default. If a PR is already recorded, update its branch. Wait for PR review and human approval.".to_string()
-                                } else {
-                                    "Review gates passed. Run `openflows-harness status set building`. Read status get for the approved revision and head.".to_string()
-                                };
+                                let prompt =
+                                    "Review gates passed. Run `openflows-harness status set building`. Read status get for the approved revision and head.".to_string();
                                 if client
                                     .send_chat_message(
                                         &chat,
@@ -3267,11 +3165,11 @@ Use `openflows-harness` for all coordination:
                             .is_some_and(|decision| decision.approved)
                     };
                     if approved {
-                        let prompt = if testing {
-                            "Testing review gates passed. Read `openflows-harness status get`; proceed only in submit. Push the assigned branch. If no PR is recorded, run `openflows-harness pr create --repo OWNER/REPO --base BASE --head BRANCH --title TITLE --body BODY` with a descriptive Markdown body; it creates/finds and records the PR. Use the task's target base or repository default. If a PR is already recorded, update its branch."
-                        } else {
-                            "Plan review passed. Run `openflows-harness status set building`, read the approved revision with `openflows-harness status get`, and continue implementation."
-                        };
+                        if testing {
+                            // A human decision may still be pending; submit notifies FORGE.
+                            continue;
+                        }
+                        let prompt = "Plan review passed. Run `openflows-harness status set building`, read the approved revision with `openflows-harness status get`, and continue implementation.";
                         let key = format!(
                             "gate:{}:{}:{}:{}",
                             lifecycle.phase.as_str(),
@@ -3961,12 +3859,17 @@ Use `openflows-harness` for all coordination:
         _store: &SharedStore,
         tickets: &mut Vec<Ticket>,
         readiness: &CiReadiness,
+        eligible: &std::collections::HashSet<String>,
     ) {
         if !matches!(readiness, CiReadiness::Missing) {
             return;
         }
 
-        if has_ci_setup_ticket(tickets) {
+        // A CI-looking GitHub issue only counts when the backlog lets it run;
+        // otherwise CI setup would wait on work nobody chose.
+        if tickets.iter().any(|t| {
+            is_ci_setup_ticket(t) && (is_synthetic_ci_setup_ticket(t) || eligible.contains(&t.id))
+        }) {
             info!("CI setup ticket already exists, skipping injection");
             return;
         }
@@ -4743,18 +4646,13 @@ Use `openflows-harness` for all coordination:
                     worker_id: worker_id.to_string(),
                     reason: reason.to_string(),
                     attempts,
+                    kind: Some("recovery_exhausted".to_string()),
                 };
                 break;
             }
         }
 
         store.set(KEY_TICKETS, json!(tickets)).await;
-        store
-            .set(
-                &full_ticket_key_flat(ticket_id, KEY_TICKET_STATUS),
-                json!("awaiting_human"),
-            )
-            .await;
 
         // Reset the recovery counter so a human-triggered retry starts fresh.
         self.reset_recovery_attempts(store, ticket_id).await;
@@ -5346,12 +5244,16 @@ impl Node for NexusNode {
         let owner = parts.next().unwrap_or("").to_string();
         let repo_name = parts.next().unwrap_or("").to_string();
 
-        if let Err(e) = self.sync_issues(store, &owner, &repo_name).await {
-            if self.runtime_control.is_some() {
-                return Err(e.context("hosted controller cannot sync GitHub issues"));
+        let issues = match self.sync_issues(store, &owner, &repo_name).await {
+            Ok(snapshot) => snapshot,
+            Err(e) => {
+                if self.runtime_control.is_some() {
+                    return Err(e.context("hosted controller cannot sync GitHub issues"));
+                }
+                warn!("Failed to sync issues from GitHub: {}", e);
+                backlog::IssueSnapshot::default()
             }
-            warn!("Failed to sync issues from GitHub: {}", e);
-        }
+        };
 
         if let Err(e) = self.sync_open_prs(store, &owner, &repo_name).await {
             if self.runtime_control.is_some() {
@@ -5365,6 +5267,8 @@ impl Node for NexusNode {
 
         let mut tickets: Vec<Ticket> = store.get_typed(KEY_TICKETS).await.unwrap_or_default();
 
+        self.reconcile_human_interventions(store, &tickets).await?;
+
         let resolved = auto_resolve_unrecognized_statuses(&mut tickets);
         if resolved > 0 {
             info!(
@@ -5373,6 +5277,14 @@ impl Node for NexusNode {
             );
             store.set(KEY_TICKETS, json!(tickets)).await;
         }
+
+        // The backlog gate: only tickets a person chose may start (see
+        // `backlog`). Hosted controllers ask the Manager; local runs use the
+        // ready label.
+        let gate = self
+            .backlog_gate(store, &mut tickets, &issues, (&owner, &repo_name))
+            .await;
+        let mut eligible = gate.clone().unwrap_or_default();
 
         if matches!(ci_readiness, CiReadiness::Ready) {
             let removed = Self::remove_stale_ci_setup_tickets(&mut tickets);
@@ -5385,14 +5297,30 @@ impl Node for NexusNode {
             }
         }
 
-        self.ensure_ci_setup_ticket(store, &mut tickets, &ci_readiness);
+        self.ensure_ci_setup_ticket(store, &mut tickets, &ci_readiness, &eligible);
+
+        if gate.is_none() {
+            store.set(backlog::KEY_BACKLOG_ELIGIBLE, json!([])).await;
+        }
+        if gate.is_some() {
+            self.backlog_claim(
+                store,
+                &mut tickets,
+                &mut eligible,
+                &ci_readiness,
+                &issues,
+                (&owner, &repo_name),
+            )
+            .await;
+        }
+
         Self::prioritize_ci_first(&mut tickets);
 
         store.set(KEY_TICKETS, json!(tickets)).await;
 
         let tickets: Vec<Ticket> = store.get_typed(KEY_TICKETS).await.unwrap_or_default();
 
-        let has_assignable = tickets.iter().any(|t| t.is_assignable());
+        let has_assignable = tickets.iter().any(|t| backlog::dispatchable(t, &eligible));
 
         let worker_slots: HashMap<String, WorkerSlot> =
             store.get_typed(KEY_WORKER_SLOTS).await.unwrap_or_default();
@@ -5400,20 +5328,7 @@ impl Node for NexusNode {
         if has_assignable {
             let recycle: Vec<String> = worker_slots
                 .values()
-                .filter(|slot| {
-                    let is_done = matches!(slot.status, WorkerStatus::Done { .. });
-                    // LORE slots are bound to merged tickets by design and are
-                    // released by the docs driver once the docs PR is recorded.
-                    let is_terminal = !RoleTraits::of(&slot.id).serves_terminal_tickets
-                        && match &slot.status {
-                            WorkerStatus::Assigned { ticket_id, .. }
-                            | WorkerStatus::Working { ticket_id, .. } => tickets
-                                .iter()
-                                .any(|t| t.id == *ticket_id && t.status.is_terminal()),
-                            _ => false,
-                        };
-                    is_done || is_terminal
-                })
+                .filter(|slot| backlog::recyclable(slot, &tickets))
                 .map(|slot| slot.id.clone())
                 .collect();
             for worker_id in recycle {
@@ -5464,6 +5379,23 @@ impl Node for NexusNode {
                 // provisioning here — bounded by the recovery counter — so the
                 // slot cannot stay busy-but-empty forever.
                 if slot.workspace_id.is_none() {
+                    let claims: backlog::Claims = store
+                        .get_typed(backlog::KEY_BACKLOG_CLAIMS)
+                        .await
+                        .unwrap_or_default();
+                    let issue_backed = tickets.iter().any(|ticket| {
+                        ticket.id == ticket_id && backlog::issue_number(ticket).is_some()
+                    });
+                    if self.runtime_control.is_some()
+                        && issue_backed
+                        && !claims.contains_key(ticket_id)
+                    {
+                        warn!(
+                            worker_id,
+                            ticket_id, "Skipping provisioning for an unowned backlog ticket"
+                        );
+                        continue;
+                    }
                     let attempts = self.increment_recovery_attempts(store, ticket_id).await;
                     if attempts >= Ticket::MAX_ATTEMPTS {
                         let reason = format!(
@@ -5536,16 +5468,25 @@ impl Node for NexusNode {
 
         let ci_must_go_first = matches!(ci_readiness, CiReadiness::Missing)
             || (matches!(ci_readiness, CiReadiness::SetupInProgress)
-                && ci_setup_ticket_active(&tickets));
+                && ci_setup_ticket_active(&tickets, &eligible));
 
-        let assignable_tickets: Vec<&Ticket> = if ci_must_go_first {
+        let mut assignable_tickets: Vec<&Ticket> = if ci_must_go_first {
             tickets
                 .iter()
-                .filter(|t| is_ci_setup_ticket(t) && t.is_assignable())
+                .filter(|t| is_ci_setup_ticket(t) && backlog::dispatchable(t, &eligible))
                 .collect()
         } else {
-            tickets.iter().filter(|t| t.is_assignable()).collect()
+            tickets
+                .iter()
+                .filter(|t| backlog::dispatchable(t, &eligible))
+                .collect()
         };
+        // Backlog order: the first ready item a person ranked highest.
+        let claims: backlog::Claims = store
+            .get_typed(backlog::KEY_BACKLOG_CLAIMS)
+            .await
+            .unwrap_or_default();
+        assignable_tickets.sort_by_key(|t| backlog::rank_of(t, &claims));
 
         // ── Rework provisioning ─────────────────────────────────────────────
         // VESSEL persists a `/address_review` (or `/ci_fix`) rework directive
@@ -5590,6 +5531,14 @@ impl Node for NexusNode {
                     debug!(
                         ticket_id = %tid,
                         "Skipping rework provisioning — ticket is awaiting human intervention"
+                    );
+                    continue;
+                }
+
+                if !is_synthetic_ci_setup_ticket(ticket) && !eligible.contains(tid) {
+                    debug!(
+                        ticket_id = %tid,
+                        "Skipping rework provisioning — ticket is not eligible this pass"
                     );
                     continue;
                 }
@@ -6056,7 +6005,8 @@ impl Node for NexusNode {
 
             if pending_prs.is_empty() {
                 let tickets: Vec<Ticket> = store.get_typed(KEY_TICKETS).await.unwrap_or_default();
-                let has_assignable = tickets.iter().any(|t| t.is_assignable());
+                let eligible = backlog::stored_eligible(store).await;
+                let has_assignable = tickets.iter().any(|t| backlog::dispatchable(t, &eligible));
                 if has_assignable {
                     info!(
                         "merge_prs action but no open PRs — assignable tickets exist, falling through to work assignment"

@@ -69,7 +69,11 @@ review implementation against the plan as well as test results.
 
 ## Human gates
 
-Human approval is required at both testing and submit. An operator reads the
+The intended design requires human approval at both testing and submit. The
+current reducer still advances from a SENTINEL testing approval directly to
+submit; [#368](https://github.com/The-AgenticFlow/openflows/issues/368) tracks
+that enforcement gap. The [human-intervention policy](human-intervention-policy.md)
+defines notification decisions separately from gate authority. An operator reads the
 current state using `openflows gate status --tenant <tenant> --ticket <ticket>
 --phase testing`, reviews its evidence, and records a decision:
 

@@ -1,7 +1,6 @@
 ---
 id: lore
 role: documenter
-cli: claude
 active: true
 github: lore-bot
 slack: "@lore"

@@ -353,6 +353,33 @@ async fn terminal_ticket_is_never_escalated_to_awaiting_human() {
 }
 
 #[tokio::test]
+async fn recovery_escalation_preserves_lifecycle() {
+    let store = SharedStore::new_in_memory();
+    let mut ticket = merged_ticket("T-9");
+    ticket.status = TicketStatus::InProgress {
+        worker_id: "forge-1".into(),
+    };
+    store.set(KEY_TICKETS, json!([ticket])).await;
+    let lifecycle = config::lifecycle::Lifecycle {
+        version: 7,
+        phase: config::lifecycle::Phase::Testing,
+        revision: 2,
+        head: Some("candidate".into()),
+        ..Default::default()
+    };
+    store.set("ticket:T-9:status", json!(lifecycle)).await;
+    lore_node()
+        .mark_ticket_awaiting_human(&store, "T-9", "forge-1", "workspace crashed 3 times")
+        .await;
+    assert_eq!(store.lifecycle("T-9").await.unwrap(), lifecycle);
+    let tickets: Vec<Ticket> = store.get_typed(KEY_TICKETS).await.unwrap();
+    assert!(matches!(
+        tickets[0].status,
+        TicketStatus::AwaitingHuman { .. }
+    ));
+}
+
+#[tokio::test]
 async fn recovery_keeps_lore_slot_only_while_lore_is_drafting() {
     let store = SharedStore::new_in_memory();
     store.set(KEY_TICKETS, json!([merged_ticket("T-9")])).await;

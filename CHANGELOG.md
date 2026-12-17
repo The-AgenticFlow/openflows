@@ -3,6 +3,161 @@
 All notable changes to this project will be documented in this file.
 <!-- markdownlint-disable line-length no-bare-urls ul-style emphasis-style -->
 
+## [2.0.3] - 2026-12-15
+
+### Features
+
+- Agents: Dispatch command workflows with linked skills (7e5e2ac) (@Christiantyemele)
+- Manager: Accept authenticated human action decisions (1110dd7) (@Christiantyemele)
+- Manager: Reconcile human interventions from lifecycle facts (8e6169a) (@Christiantyemele)
+- Manager: Deliver human action email notifications (6725618) (@Christiantyemele)
+- Manager: Persist and reconcile human action requests (f0a6ae7) (@Christiantyemele)
+- Manager: Store verified email contacts and notification mode (ad2e0a2) (@Christiantyemele)
+- Manager: Add tenant backlog API and controller claims (6298d4a) (@Arielpetit)
+- Nexus: Dispatch only issues on the tenant backlog (377cb46) (@Arielpetit)
+- Policy: Define human intervention notification contract (c37440f) (@Christiantyemele)
+
+### Bug fixes
+
+- Backlog: Preserve open PR repairs and cover lease recovery (3668c6a) (@Christiantyemele)
+- Backlog: Address review findings (9b5af1b) (@Christiantyemele)
+- Backlog: Gate claims on sync and verify issue state (97d2aab) (@Christiantyemele)
+- Backlog: Stop rework for paused tickets, align slot capacity, batch releases (22709c5) (@Ariel Petit)
+- Backlog: Address second review round (27d07b4) (@Ariel Petit)
+- Backlog: Address review findings on dispatch gate and rollout (cf3d8c7) (@Ariel Petit)
+- Config: Honor the testing human-approval gate when required (97854b2) (@onelrian)
+- Manager: Renumber the backlog migration to 0029 (ce9173a) (@Ariel Petit)
+- Manager: Satisfy line limit and clippy gates (104e928) (@Christiantyemele)
+- Manager: Keep tenant store lookup outside server module (f0f5e67) (@Christiantyemele)
+- Manager: Refresh stale human action requests (15e438a) (@Christiantyemele)
+- Manager: Satisfy mail worker CI gates (b3143b8) (@Christiantyemele)
+- Manager: Enqueue and bound human action mail delivery (98952c0) (@Christiantyemele)
+- Nexus: Notify forge only once testing reaches submit (d1637ae) (@onelrian)
+- Policy: Satisfy clippy in notification classifier (6ef5a42) (@Christiantyemele)
+- Runtime: Keep ownership marker out of commits (c4b9cf7) (@Christiantyemele)
+- Runtime: Track role asset ownership (321d7a6) (@Christiantyemele)
+- Runtime: Keep legacy Nexus startup without asset bundle (d6e59e9) (@Christiantyemele)
+- Address human intervention review findings (5148ffe) (@Christiantyemele)
+
+### Documentation
+
+- Backlog: Record the internal backlog design and operator contract (c23e608) (@Arielpetit)
+
+### Code refactoring
+
+- Agents: Use persona contract for command dispatch (2158a1e) (@Christiantyemele)
+- Backlog: Keep touched files within line limits (082ed08) (@Ariel Petit)
+- Nexus: Drop dead testing prompt branches under the human gate (b43d4e6) (@onelrian)
+- Keep lifecycle projection within file limits (72a2798) (@Christiantyemele)
+
+### Tests
+
+- Agents: Keep command tests within file limits (a4919b8) (@Christiantyemele)
+- E2E: Gate the system journey on the ready label (5aeca9d) (@Arielpetit)
+- Vessel: Run both rework dispatch tests on a larger stack (6cf06d7) (@Ariel Petit)
+- Vessel: Run the rework dispatch test on a larger stack (8e05ec4) (@Ariel Petit)
+
+### Chores
+
+- Config: Format lifecycle test assertion (beef2c2) (@onelrian)
+- Sync main v2.0.2 into develop (cef7bd7) (@Christiantyemele)
+
+
+### Contributors
+
+- @Arielpetit
+- @Christiantyemele
+- @onelrian
+
+**Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-2.0.2...openflows-2.0.3
+
+## [2.0.2] - 2026-12-09
+
+### Bug fixes
+
+- Controller: Start from a read-only orchestration dir and mask the Redis URL in logs (db9bb91) (@onelrian)
+
+**Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-2.0.1...openflows-2.0.2
+
+## [2.0.1] - 2026-12-08
+
+### Bug fixes
+
+- Templates: Run the stage-programs init container as non-root (dbb7347) (@onelrian)
+
+**Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-2.0.0...openflows-2.0.1
+
+## [2.0.0] - 2026-12-08
+
+### Bug fixes
+
+- Runtime: Bump version for MCP bootstrap change (79f8158) (@Christiantyemele)
+
+### Code refactoring
+
+- Remove CLI hooks and deliver Coder MCP config (5e89091) (@Christiantyemele) [**breaking**]
+
+**Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-1.9.4...openflows-2.0.0
+
+## [1.9.4] - 2026-12-07
+
+### Features
+
+- Runtime: Pin OpenFlows programs alongside workspace role images (17992ee) (@Christiantyemele)
+
+### Bug fixes
+
+- Deps: Update serde_json for security advisories (08efce5) (@Christiantyemele)
+- Manager: Simplify runtime contract validation arms (9d95736) (@Christiantyemele)
+
+### Chores
+
+- Runtime: Version the workspace program volume layout (844889b) (@Christiantyemele)
+
+**Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-1.9.3...openflows-1.9.4
+
+## [1.9.3] - 2026-12-05
+
+### Bug fixes
+
+- GitHub: Bind a PR to tickets whose id is not T-<digits> (8a136c1) (@onelrian)
+- GitHub: Bind a PR to tickets whose id is not T-<digits> (7a8e653) (@onelrian)
+- Hosted: Require role assets from the pinned workspace image ([#630](https://github.com/The-AgenticFlow/openflows/pull/630)) (651325b) (@onelrian)
+- Nexus: Skip unresolved PRs and prefer explicit ticket ids (8e87f4f) (@onelrian)
+
+### Chores
+
+- Runtime: Reserve 250m and 1Gi for forge and sentinel workspaces (9d1398e) (@onelrian)
+
+**Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-1.9.2...openflows-1.9.3
+
+## [1.9.2] - 2026-12-02
+
+### Bug fixes
+
+- Hosted: Relay Coder hooks to the tenant Nexus Service on Kubernetes (2f99136) (@onelrian)
+- Isolation: Give each selector variable its own label example (28947c8) (@onelrian)
+- Manager: Let tenant pods reach their own Services under the VPC CNI (7b55f14) (@onelrian)
+- Manager: Forward coder_service_url to the role templates (42654a2) (@onelrian)
+- Manager: Let the egress probe wait for policy to attach (36a94db) (@onelrian)
+- Runtime: Bump runtime version for hosted bootstrap change (9db0634) (@onelrian)
+- Runtime: Retire the Manager-served artifact bundle path (a0141f2) (@onelrian) [**breaking**]
+
+### Documentation
+
+- Hosted: Document the manager hook selector and its failure mode (f7e594f) (@onelrian)
+- Move legacy Manager env example out of root (6f2df65) (@Christiantyemele)
+
+### Tests
+
+- Hosted: Use a neutral unknown placeholder in the URL test (f477a53) (@onelrian)
+
+### Chores
+
+- Remove stale root files and build artifacts (37bf4ee) (@Christiantyemele)
+
+**Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-1.9.1...openflows-1.9.2
+
 ## [1.9.1] - 2026-11-27
 
 ### Features
@@ -15,11 +170,6 @@ All notable changes to this project will be documented in this file.
 - Deps: Update kube to 5.2.0 and url to 2.5.9 for RUSTSEC-2026-0600 and -0592 (a2039bb) (@arielpetit)
 - Setup: Make console.sh recover from interrupted runs and stay in its lane (602553a) (@arielpetit)
 - Setup: Keep a working Console on failure and match the sign-in host in console.sh (24ff787) (@arielpetit)
-
-
-### Contributors
-
-- @arielpetit
 
 **Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-1.9.0...openflows-1.9.1
 

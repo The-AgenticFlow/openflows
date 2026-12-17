@@ -98,62 +98,6 @@ ensure_git() {
     fi
 }
 
-ensure_node() {
-    if has_cmd node; then
-        local node_ver
-        node_ver=$(node --version)
-        local major
-        major=$(echo "$node_ver" | cut -d. -f1 | tr -d 'v')
-        if [ "$major" -ge 18 ]; then
-            success "Node.js $node_ver"
-            return
-        fi
-        warn "Node.js $node_ver is too old (need 18+). Installing via nvm..."
-    else
-        info "Node.js not found. Installing via nvm..."
-    fi
-    curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash
-    export NVM_DIR="$HOME/.nvm"
-    [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
-    nvm install 20
-    success "Node.js $(node --version)"
-}
-
-ensure_ai_cli() {
-    local has_claude=false
-    local has_codex=false
-
-    if has_cmd claude; then
-        success "Claude Code CLI $(claude --version 2>/dev/null || echo 'installed')"
-        has_claude=true
-    fi
-
-    if has_cmd codex; then
-        success "Codex CLI $(codex --version 2>/dev/null || echo 'installed')"
-        has_codex=true
-    fi
-
-    if [ "$has_claude" = false ] && [ "$has_codex" = false ]; then
-        warn "No AI CLI backend found."
-        echo ""
-        echo "  OpenFlows requires either Claude Code (Anthropic) or Codex (OpenAI)."
-        echo ""
-        echo "  To install Claude Code:"
-        echo "    npm install -g @anthropic-ai/claude-code"
-        echo "    claude login"
-        echo ""
-        echo "  To install Codex:"
-        echo "    npm install -g @openai/codex"
-        echo "    codex login"
-        echo ""
-        echo "  You can also use npx without installing globally:"
-        echo "    npx @anthropic-ai/claude-code"
-        echo "    npx @openai/codex"
-        echo ""
-        info "Continuing without AI CLI - you'll need to install one before running OpenFlows"
-    fi
-}
-
 # Build a jq filter for `gh release list -q` matching the exact tag prefix and
 # selecting only the requested channel. The values are inlined as `__PFX__` and
 # `__PRE__` placeholders (safe characters only) and substituted below, so no
@@ -343,8 +287,6 @@ main() {
     info "Checking prerequisites..."
     ensure_rust
     ensure_git
-    ensure_node
-    ensure_ai_cli
     echo ""
 
     mkdir -p "$INSTALL_DIR"

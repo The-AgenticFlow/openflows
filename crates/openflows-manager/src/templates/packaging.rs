@@ -119,6 +119,7 @@ impl RoleManifestEntry {
 /// is the release identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TemplateManifest {
+    pub program_image_digest: Option<String>,
     pub schema_version: u32,
     pub release: String,
     pub required_roles: Vec<Role>,
@@ -141,6 +142,7 @@ impl TemplateManifest {
             .map(|(&role, entry)| ((entry.backend, role), entry.clone()))
             .collect();
         Self {
+            program_image_digest: None,
             schema_version: Self::CURRENT_SCHEMA_VERSION,
             release: release.into(),
             required_roles,
@@ -308,6 +310,7 @@ impl TemplateManifest {
         }
 
         Ok(TemplateManifest {
+            program_image_digest: None,
             schema_version: Self::CURRENT_SCHEMA_VERSION,
             release,
             required_roles,
@@ -437,6 +440,17 @@ impl TemplateManifest {
             .collect();
 
         Ok(TemplateManifest {
+            program_image_digest: value
+                .get("program_image_digest")
+                .map(|v| {
+                    v.as_str()
+                        .filter(|s| super::backend::is_valid_image_digest(s))
+                        .map(str::to_owned)
+                        .ok_or_else(|| {
+                            ManagerError::InvalidInput("invalid program image digest".into())
+                        })
+                })
+                .transpose()?,
             schema_version: Self::CURRENT_V2_SCHEMA_VERSION,
             release,
             required_roles,
@@ -462,7 +476,7 @@ impl TemplateManifest {
     /// Serialize the manifest to canonical JSON (sorted keys), used to compute
     /// the manifest digest.
     pub fn to_canonical_json(&self) -> Result<Vec<u8>, ManagerError> {
-        let value = if self.is_v1_compatible() {
+        let mut value = if self.is_v1_compatible() {
             let mut roles = serde_json::Map::new();
             for (role, entry) in &self.roles {
                 let mut e = serde_json::Map::new();
@@ -517,6 +531,9 @@ impl TemplateManifest {
                 "variants": variant_list,
             })
         };
+        if let Some(digest) = &self.program_image_digest {
+            value["program_image_digest"] = serde_json::json!(digest);
+        }
         let mut buf = Vec::new();
         serde_json::to_writer(&mut buf, &value).map_err(|e| {
             ManagerError::Service(anyhow::anyhow!("failed to serialize manifest: {e}"))

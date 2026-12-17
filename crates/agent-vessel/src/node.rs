@@ -36,10 +36,12 @@ use crate::pr_monitor::{
 use crate::types::{VesselConfig, VesselOutcome};
 
 mod docs_pr;
+mod rework;
 use crate::{CiPoller, PrMerger, VesselNotifier};
 use config::docs_lifecycle::{
     non_docs_paths, ticket_from_docs_branch, DocsEvent, DOCS_BRANCH_PREFIX, DOCS_TICKET,
 };
+use rework::build_ci_fix_directive;
 
 /// VESSEL Node — DevOps Specialist and Merge Gatekeeper.
 ///
@@ -1057,6 +1059,7 @@ impl Node for VesselNode {
         let has_work = exec_result["has_work"].as_bool().unwrap_or(false);
 
         let pending_prs: Vec<Value> = store.get_typed(KEY_PENDING_PRS).await.unwrap_or_default();
+        let gate = rework::ReworkGate::load(store).await;
         if !has_work {
             if !pending_prs.is_empty() {
                 // Returning no_work routes immediately back to Nexus, which
@@ -1204,6 +1207,10 @@ impl Node for VesselNode {
                     let tid = ticket_id
                         .clone()
                         .unwrap_or_else(|| format!("T-{}", pr_number));
+                    if !gate.allows(&tid) {
+                        debug!(ticket_id = %tid, pr_number, "Ticket left the ready backlog — skipping rework");
+                        continue;
+                    }
 
                     let current_ci_attempts = self.get_ci_fix_attempts(store, *pr_number).await;
                     info!(
@@ -1411,6 +1418,10 @@ impl Node for VesselNode {
                     let tid = ticket_id
                         .clone()
                         .unwrap_or_else(|| format!("T-{}", pr_number));
+                    if !gate.allows(&tid) {
+                        debug!(ticket_id = %tid, pr_number, "Ticket left the ready backlog — skipping rework");
+                        continue;
+                    }
 
                     let current_ci_attempts = self.get_ci_fix_attempts(store, *pr_number).await;
                     info!(
@@ -1600,6 +1611,10 @@ impl Node for VesselNode {
                     let tid = ticket_id
                         .clone()
                         .unwrap_or_else(|| format!("T-{}", pr_number));
+                    if !gate.allows(&tid) {
+                        debug!(ticket_id = %tid, pr_number, "Ticket left the ready backlog — skipping rework");
+                        continue;
+                    }
 
                     let current_attempts = self
                         .get_conflict_resolution_attempts(store, *pr_number)
@@ -1744,6 +1759,10 @@ impl Node for VesselNode {
                         "needs_review" => PrMonitorState::NeedsReview,
                         _ => PrMonitorState::Comments,
                     };
+                    if !matches!(monitor_state, PrMonitorState::NeedsReview) && !gate.allows(&tid) {
+                        debug!(ticket_id = %tid, pr_number, "Ticket left the ready backlog — skipping rework");
+                        continue;
+                    }
 
                     // ── NeedsReview: SENTINEL has not yet submitted an approve
                     // review on GitHub. This is a gating wait, NOT a rework
@@ -3039,11 +3058,11 @@ impl VesselNode {
                         .unwrap_or_else(|| String::from("vessel")),
                     reason: reason.to_string(),
                     attempts,
+                    kind: Some("vessel_blocker".into()),
                 };
                 break;
             }
         }
-
         store.set(KEY_TICKETS, json!(tickets)).await;
         self.notify_awaiting_human(
             store,
@@ -3854,58 +3873,6 @@ impl VesselNode {
     }
 }
 
-/// Build the lightweight `/ci_fix` chat directive for FORGE.
-///
-/// This is a **pointer**, not a dump of the whole CI output: it names the PR, the
-/// ticket, the branch, the failure reason, and the failed check names + `path:line`
-/// annotations so FORGE can reproduce and fix in its existing workspace. FORGE is
-/// instructed to reuse its existing workspace/branch (via the `/ci_fix` command and
-/// `forge-ci-fix` skill) rather than start from scratch.
-fn build_ci_fix_directive(
-    pr_number: u64,
-    ticket_id: &str,
-    head_branch: &str,
-    reason: &str,
-    failure_detail: Option<&github::CiFailureDetail>,
-) -> String {
-    let mut out = String::from("/ci_fix\n");
-    out.push_str("state: ci_failed\n");
-    out.push_str(&format!("pr: {}\n", pr_number));
-    out.push_str(&format!("ticket: {}\n", ticket_id));
-    if !head_branch.is_empty() {
-        out.push_str(&format!("branch: {}\n", head_branch));
-    }
-    if !reason.trim().is_empty() {
-        out.push_str(&format!("reason: {}\n", reason.trim()));
-    }
-
-    if let Some(detail) = failure_detail {
-        let check_names = detail.failed_check_names();
-        if !check_names.is_empty() {
-            out.push_str("checks:\n");
-            for name in check_names {
-                out.push_str(&format!("- {}\n", name));
-            }
-        }
-        if !detail.annotations.is_empty() {
-            out.push_str("annotations:\n");
-            for a in &detail.annotations {
-                out.push_str(&format!(
-                    "- **{}** `{}:{}` {}\n",
-                    a.check_name, a.path, a.start_line, a.message
-                ));
-            }
-        }
-    }
-
-    out.push_str(
-        "\nReuse your existing workspace and branch (you already have this PR checked \
-         out). Match the failed checks to .github/workflows/, reproduce and fix ALL \
-         errors locally, push, then re-run: openflows-harness status set testing",
-    );
-    out
-}
-
 fn parse_repository(repository: Option<&str>) -> (&str, &str) {
     match repository {
         Some(repo) => {
@@ -4594,8 +4561,12 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn unapproved_pr_with_changes_requested_dispatches_rework_instead_of_deferring() {
+    #[test]
+    fn unapproved_pr_with_changes_requested_dispatches_rework_instead_of_deferring() {
+        rework::on_large_stack(unapproved_pr_with_changes_requested_rework_body);
+    }
+
+    async fn unapproved_pr_with_changes_requested_rework_body() {
         let mut server = mockito::Server::new_async().await;
         let pr = server
             .mock("GET", "/repos/org/repo/pulls/42")
@@ -4680,8 +4651,12 @@ mod tests {
         comments.assert_async().await;
     }
 
-    #[tokio::test]
-    async fn unapproved_pr_with_inline_comments_dispatches_rework_instead_of_deferring() {
+    #[test]
+    fn unapproved_pr_with_inline_comments_dispatches_rework_instead_of_deferring() {
+        rework::on_large_stack(unapproved_pr_with_inline_comments_rework_body);
+    }
+
+    async fn unapproved_pr_with_inline_comments_rework_body() {
         let mut server = mockito::Server::new_async().await;
         let pr = server
             .mock("GET", "/repos/org/repo/pulls/42")

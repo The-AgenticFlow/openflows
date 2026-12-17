@@ -1,5 +1,5 @@
 //! Parsing and compatibility validation for `workspace-runtime` release
-//! manifests (`release-manifest.json`, schema version 2).
+//! manifests (`release-manifest.json`, schema versions 2 and 3).
 
 use crate::error::ManagerError;
 use crate::templates::backend::{
@@ -9,7 +9,7 @@ use crate::templates::packaging::{Role, TemplateManifest};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const WORKSPACE_RUNTIME_MANIFEST_SCHEMA_VERSION: u32 = 2;
+pub const WORKSPACE_RUNTIME_MANIFEST_SCHEMA_VERSION: u32 = 3;
 pub const WORKSPACE_RUNTIME_BOOTSTRAP_CONTRACT_VERSION: u32 = 2;
 pub const EXPECTED_ASSET_INSTALL_COMMAND: &str = "openflows-runtime install";
 pub const EXPECTED_ROLE_ENV_VAR: &str = "OPENFLOWS_ROLE";
@@ -56,6 +56,14 @@ pub struct WorkspaceRuntimeBootstrap {
     pub role_environment_variable: String,
     pub credential_file: String,
     pub asset_directory: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceRuntimePrograms {
+    pub source: String,
+    pub directory: String,
+    pub required: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,7 +149,8 @@ pub struct WorkspaceRuntimeManifest {
     pub images: BTreeMap<Role, WorkspaceRuntimeImage>,
     pub roles: Vec<Role>,
     pub bootstrap: WorkspaceRuntimeBootstrap,
-    pub harness: WorkspaceRuntimeHarness,
+    pub harness: Option<WorkspaceRuntimeHarness>,
+    pub programs: Option<WorkspaceRuntimePrograms>,
     pub compatibility: WorkspaceRuntimeCompatibility,
 }
 
@@ -164,7 +173,10 @@ impl WorkspaceRuntimeManifest {
     }
 
     fn validate_structure(&self) -> Result<(), ManagerError> {
-        if self.schema_version != WORKSPACE_RUNTIME_MANIFEST_SCHEMA_VERSION {
+        if !matches!(
+            self.schema_version,
+            2 | WORKSPACE_RUNTIME_MANIFEST_SCHEMA_VERSION
+        ) {
             return Err(ManagerError::InvalidInput(format!(
                 "unsupported workspace-runtime manifest schema_version {} (expected {})",
                 self.schema_version, WORKSPACE_RUNTIME_MANIFEST_SCHEMA_VERSION
@@ -248,16 +260,18 @@ impl WorkspaceRuntimeManifest {
                 self.bootstrap.asset_directory, EXPECTED_ASSET_DIRECTORY
             )));
         }
-        if self.harness.name != EXPECTED_HARNESS_NAME {
-            return Err(ManagerError::InvalidInput(format!(
-                "unexpected workspace-runtime harness name '{}' (expected '{}')",
-                self.harness.name, EXPECTED_HARNESS_NAME
-            )));
-        }
-        if self.harness.openflows_release.trim().is_empty() {
-            return Err(ManagerError::InvalidInput(
-                "workspace-runtime harness.openflows_release cannot be empty".into(),
-            ));
+        match (self.schema_version, &self.harness, &self.programs) {
+            (2, Some(h), None)
+                if h.name == EXPECTED_HARNESS_NAME && !h.openflows_release.trim().is_empty() => {}
+            (3, None, Some(p))
+                if p.source == "openflows-release"
+                    && p.directory == "/opt/openflows/programs"
+                    && p.required == ["openflows", "openflows-harness"] => {}
+            _ => {
+                return Err(ManagerError::InvalidInput(
+                    "invalid runtime program contract".into(),
+                ))
+            }
         }
 
         if let Some(min_mgr) = self.compatibility.minimum_manager_version.as_deref() {

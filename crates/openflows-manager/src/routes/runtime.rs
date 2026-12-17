@@ -18,6 +18,80 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
+pub struct HumanActionFact {
+    pub ticket_id: String,
+    pub source: String,
+    pub source_version: i64,
+    pub source_key: String,
+    pub action: Option<crate::human_actions::CurrentAction>,
+    #[serde(default)]
+    pub terminal: bool,
+    #[serde(default)]
+    pub events: Vec<config::intervention::InterventionEvent>,
+}
+
+pub async fn reconcile_human_action(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<HumanActionFact>,
+) -> Result<Json<&'static str>, ManagerError> {
+    let services = state
+        .services()
+        .ok_or_else(|| ManagerError::api("SERVICE_UNAVAILABLE", "service unavailable"))?;
+    let scope = authenticate_runtime(services, &headers).await?;
+    if scope.workspace_role != "nexus" {
+        return Err(ManagerError::api("FORBIDDEN", "Nexus runtime required"));
+    }
+    if !matches!(body.source.as_str(), "lifecycle" | "controller_escalation") {
+        return Err(ManagerError::InvalidInput(
+            "invalid human action source".into(),
+        ));
+    }
+    if !body.events.is_empty() && body.source != "lifecycle" {
+        return Err(ManagerError::InvalidInput(
+            "events require lifecycle source".into(),
+        ));
+    }
+    if body.source_version < 0
+        || body.events.iter().any(|event| {
+            event.ticket_id != body.ticket_id
+                || event.tenant_id != scope.tenant_id.0.to_string()
+                || event.lifecycle_version > body.source_version as u64
+        })
+    {
+        return Err(ManagerError::InvalidInput(
+            "event does not match lifecycle".into(),
+        ));
+    }
+    let fact = crate::human_actions::ObservedFact {
+        organization_id: scope.organization_id,
+        tenant_id: scope.tenant_id,
+        ticket_id: body.ticket_id,
+        source: body.source,
+        source_version: body.source_version,
+        source_key: body.source_key,
+        action: body.action,
+        terminal: body.terminal,
+    };
+    if crate::human_actions::reconcile(services.db.pool(), &fact).await?
+        == crate::human_actions::ReconcileResult::Stale
+    {
+        return Ok(Json("stale"));
+    }
+    for event in &body.events {
+        crate::intervention_events::reconcile(
+            services.db.pool(),
+            fact.organization_id,
+            fact.tenant_id,
+            event,
+            fact.source_version as u64,
+        )
+        .await?;
+    }
+    Ok(Json("ok"))
+}
+
+#[derive(Deserialize)]
 pub struct RegisterRequest {
     pub bootstrap: String,
 }
@@ -184,7 +258,7 @@ pub async fn github_credentials(
 
 /// Authenticate a request as a workspace runtime principal and resolve its full
 /// scope. Rejects human credentials (browser cookies / CLI tokens).
-async fn authenticate_runtime(
+pub(crate) async fn authenticate_runtime(
     services: &crate::server::ManagerServices,
     headers: &HeaderMap,
 ) -> Result<crate::runtime::RuntimeScope, ManagerError> {
@@ -266,16 +340,21 @@ pub struct CreateRuntimeChatRequest {
 pub struct SendRuntimeChatMessageRequest {
     pub message_key: String,
     pub prompt: String,
+    pub ticket_id: Option<String>,
+    pub role: Option<String>,
 }
 
-fn chat_delivery_marker(chat: &str, message_key: &str) -> String {
+pub(crate) fn chat_delivery_marker(chat: &str, message_key: &str) -> String {
     use sha2::{Digest, Sha256};
 
     let digest = Sha256::digest(format!("{chat}\0{message_key}").as_bytes());
     format!("<!-- openflows-delivery:{digest:x} -->")
 }
 
-fn chat_message_contains_marker(message: &coder_client::types::ChatMessage, marker: &str) -> bool {
+pub(crate) fn chat_message_contains_marker(
+    message: &coder_client::types::ChatMessage,
+    marker: &str,
+) -> bool {
     message.content_raw.as_array().is_some_and(|parts| {
         parts.iter().any(|part| {
             part.get("text")
@@ -554,11 +633,16 @@ pub async fn send_chat_message(
         "SELECT rc.coder_chat_id, t.owner_user_id FROM runtime_chats rc
            JOIN workspaces w ON w.id=rc.workspace_id
            JOIN tenants t ON t.id=w.tenant_id AND t.organization_id=w.organization_id
-          WHERE rc.coder_chat_id=$1 AND w.tenant_id=$2 AND w.organization_id=$3",
+          WHERE rc.coder_chat_id=$1 AND w.tenant_id=$2 AND w.organization_id=$3
+            AND ($4::text IS NULL OR (w.ticket_id=$4 AND rc.ticket_id=$4
+              AND w.role=$5 AND w.desired_state='running' AND w.observed_state='running'
+              AND w.coder_workspace_id=rc.coder_workspace_id))",
     )
     .bind(&chat)
     .bind(scope.tenant_id.0)
     .bind(scope.organization_id.0)
+    .bind(&body.ticket_id)
+    .bind(&body.role)
     .fetch_optional(&mut *tx)
     .await?;
     let (_, owner_user_id) = scoped.ok_or_else(|| ManagerError::not_found("runtime Chat"))?;
@@ -596,55 +680,25 @@ pub async fn send_chat_message(
     let coder_url = std::env::var("CODER_URL")
         .map_err(|_| ManagerError::Config("CODER_URL is required".into()))?;
     let coder = coder_client::CoderClient::new(&coder_url, token.trim());
-    let delivery_marker = chat_delivery_marker(&chat, &body.message_key);
-    let already_received = coder
-        .get_chat_messages(&chat, 200)
-        .await
-        .map_err(|error| {
-            tracing::warn!(%error, chat_id=%chat, "Coder Chat delivery reconciliation failed");
-            ManagerError::api(
-                "CODER_CHAT_UNAVAILABLE",
-                "Coder could not reconcile the worker Chat",
-            )
-            .retryable(true)
-        })?
-        .iter()
-        .any(|message| chat_message_contains_marker(message, &delivery_marker));
-    if already_received {
-        sqlx::query(
-            "INSERT INTO runtime_chat_messages(coder_chat_id,message_key) VALUES($1,$2)
-             ON CONFLICT DO NOTHING",
+    let duplicate = crate::human_handoffs::send_once(
+        &mut tx,
+        services.db.pool(),
+        &coder,
+        &chat,
+        &body.message_key,
+        &body.prompt,
+    )
+    .await
+    .map_err(|error| {
+        tracing::warn!(%error, chat_id=%chat, "Coder Chat follow-up failed");
+        ManagerError::api(
+            "CODER_CHAT_UNAVAILABLE",
+            "Coder could not message the worker Chat",
         )
-        .bind(&chat)
-        .bind(&body.message_key)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        return Ok(Json(serde_json::json!({"queued":false,"duplicate":true})).into_response());
-    }
-
-    let delivery_prompt = format!("{}\n\n{}", body.prompt.trim_end(), delivery_marker);
-    coder
-        .send_chat_message(
-            &chat,
-            vec![coder_client::types::ChatInputPart::text(delivery_prompt)],
-        )
-        .await
-        .map_err(|error| {
-            tracing::warn!(%error, chat_id=%chat, "Coder Chat follow-up failed");
-            ManagerError::api(
-                "CODER_CHAT_UNAVAILABLE",
-                "Coder could not message the worker Chat",
-            )
-            .retryable(true)
-        })?;
-    sqlx::query("INSERT INTO runtime_chat_messages(coder_chat_id,message_key) VALUES($1,$2)")
-        .bind(&chat)
-        .bind(&body.message_key)
-        .execute(&mut *tx)
-        .await?;
+        .retryable(true)
+    })?;
     tx.commit().await?;
-    Ok(Json(serde_json::json!({"queued":true,"duplicate":false})).into_response())
+    Ok(Json(serde_json::json!({"queued":!duplicate,"duplicate":duplicate})).into_response())
 }
 
 pub async fn get_workspace(

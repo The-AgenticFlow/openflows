@@ -11,6 +11,8 @@ allow = [
     # Build-only dependency of kube (ar_archive_writer via psm); permissive.
     "Apache-2.0 WITH LLVM-exception",
     "BSD-3-Clause",
+    # quoted_printable, a transitive dependency of lettre.
+    "0BSD",
     "ISC",
     "CC0-1.0",
     "Unicode-3.0",

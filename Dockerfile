@@ -40,12 +40,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
     git \
-    nodejs \
-    npm \
     && rm -rf /var/lib/apt/lists/*
-
-# Install Claude Code CLI globally
-RUN npm install -g @anthropic-ai/claude-code
 
 # Create non-root user
 RUN groupadd -r openflows && useradd -r -g openflows -m -d /home/openflows openflows

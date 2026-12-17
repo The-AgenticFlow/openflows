@@ -62,7 +62,7 @@ variable "storage_class_name" {
 variable "storage_size" {
   description = "Size of the workspace PVC"
   type        = string
-  default     = "20Gi"
+  default     = "50Gi"
 }
 
 variable "cpu_request" {
@@ -277,7 +277,6 @@ resource "coder_agent" "main" {
     OF_GITHUB_ACCESS=required
     OF_GITHUB_API_TOKEN=true
     OF_GIT_IDENTITY=required
-    OF_ROLE_HOOKS=true
     # A PR `branch` (rework) resumes the PR branch; otherwise ROLE/TICKET_ID.
     OF_CHECKOUT=assignment
     OF_TARGET_BRANCH="${local.safe_branch}"
@@ -342,6 +341,12 @@ resource "kubernetes_persistent_volume_claim_v1" "workspace" {
       }
     }
   }
+}
+
+# The release packager writes this immutable pin for externally supplied programs.
+locals {
+  program_pin   = "${path.module}/openflows-program-digest"
+  program_image = fileexists(local.program_pin) ? "ghcr.io/the-agenticflow/openflows-workspace@${file(local.program_pin)}" : ""
 }
 
 resource "kubernetes_deployment_v1" "workspace" {
@@ -437,7 +442,42 @@ resource "kubernetes_deployment_v1" "workspace" {
           }
         }
 
+        dynamic "init_container" {
+          for_each = local.program_image == "" ? [] : [local.program_image]
+          content {
+            name    = "stage-programs"
+            image   = init_container.value
+            command = ["cp", "/usr/local/bin/openflows", "/usr/local/bin/openflows-harness", "/programs/"]
+            security_context {
+              allow_privilege_escalation = false
+              run_as_non_root            = true
+              run_as_user                = 1000
+              capabilities {
+                drop = ["ALL"]
+              }
+            }
+            volume_mount {
+              name       = "programs"
+              mount_path = "/programs"
+            }
+          }
+        }
+        dynamic "volume" {
+          for_each = local.program_image == "" ? [] : [1]
+          content {
+            name = "programs"
+            empty_dir {}
+          }
+        }
         container {
+          dynamic "volume_mount" {
+            for_each = local.program_image == "" ? [] : [1]
+            content {
+              name       = "programs"
+              mount_path = "/opt/openflows/programs"
+              read_only  = true
+            }
+          }
           name  = "forge"
           image = local.image
 

@@ -53,7 +53,7 @@ impl AgentDef {
 
         let id = raw["id"].as_str().unwrap_or("").to_string();
         let role = raw["role"].as_str().unwrap_or("").to_string();
-        let cli = raw["cli"].as_str().unwrap_or("claude").to_string();
+        let cli = raw["cli"].as_str().unwrap_or("").to_string();
         let active = raw["active"].as_bool().unwrap_or(true);
         let github = raw["github"].as_str().unwrap_or("").to_string();
         let slack = raw["slack"].as_str().unwrap_or("").to_string();

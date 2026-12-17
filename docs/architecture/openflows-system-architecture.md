@@ -104,7 +104,7 @@ On startup the Controller:
 1. Validates environment.
 2. Opens a **tenant-scoped** `SharedStore` (Redis) — all keys prefixed `ns:{tenant}:`.
 3. Starts the **A2A relay** as a background Axum HTTP server (see Subsystem 04).
-4. Resolves the orchestration directory and loads the **agent registry**, exposing it to workers via `OPENFLOWS_REGISTRY_*` env vars and a `registry_json` SharedStore key.
+4. Resolves the orchestration directory and loads the **agent registry**, exposing it to workers via `OPENFLOWS_REGISTRY_*` env vars and a `registry_json` SharedStore key. If the directory it finds is read-only, as in a runtime image that seeds it, the controller copies the seeded files to `~/.openflows` (or `OPENFLOWS_HOME`), fills in the rest of the bundle there and uses that copy.
 5. Builds the PocketFlow **flow graph** and all agent nodes (NEXUS loader, FORGE pair, SENTINEL, VESSEL, optional LORE).
 6. Enters a **paced poll loop** — every 15 seconds it runs one flow pass, then sleeps.
 

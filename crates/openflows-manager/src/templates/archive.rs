@@ -20,8 +20,26 @@ const NORMALIZED_MTIME: u64 = 0;
 /// Paths are sorted; every entry gets a normalized mtime, uid/gid 0, empty
 /// user/group names, and a stable mode. The gzip header carries no timestamp.
 pub fn build_deterministic_archive(src_dir: &Path) -> Result<Vec<u8>, ManagerError> {
+    build_program_archive(src_dir, None)
+}
+
+pub fn build_program_archive(
+    src_dir: &Path,
+    digest: Option<&str>,
+) -> Result<Vec<u8>, ManagerError> {
     let mut files = Vec::new();
     collect_files(src_dir, src_dir, &mut files)?;
+    let pin = PathBuf::from("openflows-program-digest");
+    if files.contains(&pin) {
+        let existing = std::fs::read(src_dir.join(&pin))?;
+        if digest.map(str::as_bytes) != Some(existing.as_slice()) {
+            return Err(ManagerError::InvalidInput(
+                "template program digest disagrees with release manifest".into(),
+            ));
+        }
+    } else if digest.is_some() {
+        files.push(pin.clone());
+    }
     files.sort();
 
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
@@ -30,12 +48,16 @@ pub fn build_deterministic_archive(src_dir: &Path) -> Result<Vec<u8>, ManagerErr
         builder.follow_symlinks(false);
         for rel in &files {
             let abs = src_dir.join(rel);
-            let data = std::fs::read(&abs).map_err(|e| {
-                ManagerError::Service(anyhow::anyhow!(
-                    "failed to read template file '{}': {e}",
-                    abs.display()
-                ))
-            })?;
+            let data = if rel == &pin {
+                digest.unwrap().as_bytes().to_vec()
+            } else {
+                std::fs::read(&abs).map_err(|e| {
+                    ManagerError::Service(anyhow::anyhow!(
+                        "failed to read template file '{}': {e}",
+                        abs.display()
+                    ))
+                })?
+            };
             let mut header = Header::new_gnu();
             header.set_size(data.len() as u64);
             header.set_mode(0o644);

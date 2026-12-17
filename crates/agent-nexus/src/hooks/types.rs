@@ -6,10 +6,8 @@
 //! event. A consumer may observe every event and may **deny or rewrite** the
 //! mutable ones (`user_prompt_submit`, `pre_tool_use`).
 //!
-//! Event names match Claude Code hooks (session_start, pre_tool_use, ...); the
-//! difference is transport: Coder-side hooks are server-side, deployment-wide
-//! HTTP POSTs, whereas OpenFlows' existing `orchestration/plugin/hooks/{role}/`
-//! are client-side shell scripts executed inside each agent workspace.
+//! Coder sends these events as deployment-wide HTTP POSTs to the configured
+//! hook consumer. No workspace shell hook directory is involved.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

@@ -77,6 +77,7 @@ jobs:
         if: inputs.wait_for_images
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
           WORKSPACE_RUNTIME_RELEASE: ${{ inputs.workspace_runtime_release }}
           ALLOW_CANDIDATE_RUNTIME: ${{ inputs.allow_candidate_runtime }}
         run: |
@@ -100,6 +101,16 @@ jobs:
           if [ "${RUNTIME_STATUS}" = "candidate" ] && [ "${ALLOW_CANDIDATE_RUNTIME}" != "true" ]; then
             echo "::error::workspace-runtime ${RUNTIME_VERSION} has status 'candidate'; pass allow_candidate_runtime=true or pin a compatible workspace_runtime_release"
             exit 1
+          fi
+          if [[ "$(jq -er '.schema_version' "$MANIFEST_PATH")" == 3 ]]; then
+            # docker-publish and template packaging start concurrently from the same release.
+            image="ghcr.io/the-agenticflow/openflows-workspace"
+            until digest=$(docker buildx imagetools inspect "$image:$VERSION" --format '{{json .Manifest.Digest}}' | jq -er '.'); do
+              if (( SECONDS >= 7200 )); then exit 1; fi
+              sleep 30
+            done
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            echo "OPENFLOWS_PROGRAM_IMAGE_DIGEST=$digest" >> "$GITHUB_ENV"
           fi
           MANIFEST_SHA256="$(sha256sum "${MANIFEST_PATH}" | awk '{print $1}')"
           {

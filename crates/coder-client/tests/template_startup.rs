@@ -2,8 +2,7 @@
 //! starts the shared workspace runtime. What the runtime steps do, and their
 //! order, is tested by running them (tests/workspace_runtime.rs).
 
-use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 /// The startup steps every role template sources from the workspace image.
 const RUNTIME: &str = include_str!("../../../runtime/lib/bootstrap.sh");
@@ -207,21 +206,17 @@ fn every_role_starts_from_the_shared_runtime_in_the_workspace_image() {
 
 #[test]
 fn workers_declare_their_settings_and_start_through_one_bootstrap() {
-    // role -> (GitHub access, API token, git identity, hooks, checkout)
+    // role -> (GitHub access, API token, git identity, checkout)
     let expected = [
-        (
-            "forge",
-            ["required", "true", "required", "true", "assignment"],
-        ),
-        ("sentinel", ["optional", "", "", "", "default"]),
-        ("vessel", ["optional", "", "", "", "default"]),
-        ("lore", ["optional", "", "optional", "", "default"]),
+        ("forge", ["required", "true", "required", "assignment"]),
+        ("sentinel", ["optional", "", "", "default"]),
+        ("vessel", ["optional", "", "", "default"]),
+        ("lore", ["optional", "", "optional", "default"]),
     ];
     let names = [
         "OF_GITHUB_ACCESS",
         "OF_GITHUB_API_TOKEN",
         "OF_GIT_IDENTITY",
-        "OF_ROLE_HOOKS",
         "OF_CHECKOUT",
     ];
     for (role, values) in expected {
@@ -311,60 +306,6 @@ fn no_startup_source_uses_gh_authentication() {
         assert!(!source.contains("gh auth login"));
         assert!(!source.contains("/home/coder/.config/gh/hosts.yml"));
         assert!(!source.contains("apt-get install -y -qq gh"));
-    }
-}
-
-#[test]
-fn role_hook_settings_keep_other_settings() {
-    let dir = tempfile::tempdir().unwrap();
-    let hooks = dir.path().join("hooks");
-    std::fs::create_dir(&hooks).unwrap();
-    let settings = dir.path().join("settings.json");
-    std::fs::write(&settings, r#"{"theme":"dark"}"#).unwrap();
-    let runtime =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/lib/bootstrap.sh");
-    for installed in [false, true] {
-        if installed {
-            std::fs::write(hooks.join("session_start.sh"), "#!/bin/sh\n").unwrap();
-        }
-        let mut child = Command::new("bash")
-            .args(["-s", "--"])
-            .arg(&runtime)
-            .arg(&hooks)
-            .arg(&settings)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(
-                b"set -e\n. \"$1\"\nof_write_hook_settings \"$2\" \"$3\"\nprintf hooks-complete\n",
-            )
-            .unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert_eq!(output.stdout, b"hooks-complete");
-        let settings: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
-        assert_eq!(settings["theme"], "dark");
-        assert_eq!(
-            settings["hooks"].as_object().unwrap().len(),
-            usize::from(installed)
-        );
-        if installed {
-            assert_eq!(
-                settings["hooks"]["SessionStart"][0]["hooks"][0]["command"],
-                hooks.join("session_start.sh").to_str().unwrap()
-            );
-        }
     }
 }
 

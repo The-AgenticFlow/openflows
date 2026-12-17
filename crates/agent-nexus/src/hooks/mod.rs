@@ -9,8 +9,7 @@
 //! OpenFlows hosts this consumer inside the Controller (alongside the A2A
 //! relay). It verifies the HS256 JWT, observes events centrally, persists a
 //! durable log, and provides the seam to deny/rewrite `user_prompt_submit` /
-//! `pre_tool_use` — the centralized analogue of the in-workspace
-//! `orchestration/plugin/hooks/{role}/` shell hooks.
+//! `pre_tool_use` through Coder's deployment hook integration.
 //!
 //! Enablement is wired by the bundled deployment: Coder runs the
 //! `agent-lifecycle-hooks` experiment and posts to the OpenFlows-owned internal

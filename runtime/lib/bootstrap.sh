@@ -284,7 +284,7 @@ of_configure_git_identity() {
 }
 
 # of_install_artifact_bundle — set ASSETS_DIR to the role assets (persona,
-# skills, commands, standards, hooks). Hosted workspaces install them from
+# skills, commands, and standards). Hosted workspaces install them from
 # their pinned image with openflows-runtime install; local ones fall back to
 # the bundle compiled into openflows-harness until the local path migrates.
 of_install_artifact_bundle() {
@@ -304,74 +304,28 @@ of_install_artifact_bundle() {
             of_fatal "cannot install the workspace artifact bundle"
         fi
     fi
+    # This directory was owned by the removed CLI hook installer.
+    rm -rf "$OF_HOME/.openflows/hooks"
 }
 
-# of_install_role_hooks ROLE — install ROLE's agent hooks from ASSETS_DIR and
-# register them in the Claude Code settings. Session start reads the dispatch,
-# tool-use guards enforce policy, and Stop refuses to end the session until the
-# flow artifacts exist. Only events whose scripts exist are registered.
-of_install_role_hooks() {
-    local role="$1" source="$ASSETS_DIR/plugin/hooks/$1" hooks_dir="$OF_HOME/.openflows/hooks"
-    # Replace the directory rather than copy over it, so a hook a later release
-    # dropped is not registered again.
-    rm -rf "$hooks_dir"
-    if [ -d "$source" ]; then
-        mkdir -p "$hooks_dir"
-        cp -r "$source/." "$hooks_dir/"
-        chmod +x "$hooks_dir"/*.sh 2>/dev/null || true
-        of_log "Installed $role hooks from the artifact bundle"
-    else
-        of_log "WARNING: no hooks found for role $role at $source"
+# of_install_coder_mcp — place the release's Coder MCP config at the agent's
+# working-directory root after checkout. Preserve a repository-owned config.
+of_install_coder_mcp() {
+    local source="$ASSETS_DIR/plugin/mcp/.mcp.json" exclude
+    if [ ! -f "$source" ]; then
+        source="$ASSETS_DIR/orchestration/plugin/mcp/.mcp.json"
     fi
-    mkdir -p "$OF_HOME/.claude"
-    of_write_hook_settings "$hooks_dir" "$OF_HOME/.claude/settings.json"
-}
-
-# of_write_hook_settings HOOKS_DIR SETTINGS — replace the `hooks` section of a
-# Claude Code settings file with the scripts present in HOOKS_DIR, keeping every
-# other setting.
-of_write_hook_settings() {
-    python3 - "$1" "$2" <<'PY'
-import json, os, sys
-hooks_dir, settings_path = sys.argv[1], sys.argv[2]
-def cmd(name):
-    path = os.path.join(hooks_dir, name)
-    return path if os.path.isfile(path) else None
-event_map = {
-    "SessionStart": [(None, "session_start.sh")],
-    "PreToolUse": [("Bash", "pre_bash_guard.sh"),
-                   ("Bash", "pre_bash_readonly_guard.sh"),
-                   ("Write|Edit|MultiEdit", "pre_write_check.sh")],
-    "PostToolUse": [("Write|Edit|MultiEdit", "post_write_lint.sh"),
-                    ("Write|Edit|MultiEdit", "post_write_validate.sh")],
-    "PreCompact": [(None, "pre_compact_handoff.sh")],
-    "Stop": [(None, "stop_require_artifact.sh"),
-             (None, "stop_require_eval.sh")],
-    "SubagentStop": [(None, "subagent_stop.sh")],
-}
-hooks = {}
-for event, entries in event_map.items():
-    matchers = []
-    for matcher, script in entries:
-        path = cmd(script)
-        if not path:
-            continue
-        entry = {"hooks": [{"type": "command", "command": path}]}
-        if matcher:
-            entry["matcher"] = matcher
-        matchers.append(entry)
-    if matchers:
-        hooks[event] = matchers
-settings = {}
-if os.path.exists(settings_path):
-    try:
-        settings = json.load(open(settings_path))
-    except Exception:
-        settings = {}
-settings["hooks"] = hooks
-json.dump(settings, open(settings_path, "w"), indent=2)
-print(f"wrote {settings_path} with {len(hooks)} hook events", file=sys.stderr)
-PY
+    [ -f "$source" ] || return 0
+    if [ ! -e "$OF_WORKSPACE/.mcp.json" ]; then
+        install -m 0600 "$source" "$OF_WORKSPACE/.mcp.json"
+        of_log "Installed Coder MCP config at $OF_WORKSPACE/.mcp.json"
+    fi
+    if [ -d "$OF_WORKSPACE/.git" ]; then
+        exclude=$(git -C "$OF_WORKSPACE" rev-parse --absolute-git-dir)/info/exclude
+        mkdir -p "$(dirname "$exclude")"
+        touch "$exclude"
+        grep -qxF '/.mcp.json' "$exclude" || printf '%s\n' '/.mcp.json' >> "$exclude"
+    fi
 }
 
 # of_clear_workspace — empty the workspace before a clone. Only called when it
@@ -515,7 +469,12 @@ of_install_role_instructions() {
     persona="$root/agent/agents/$role.agent.md"
     manifest="$root/agent/roles/$role.skills"
     [ -f "$persona" ] || of_fatal "hosted instruction bundle is missing $persona"
-    cp "$persona" "$OF_WORKSPACE/AGENTS.md"
+    if git -C "$OF_WORKSPACE" ls-files --error-unmatch -- AGENTS.md >/dev/null 2>&1; then
+        mkdir -p "$OF_HOME/.coder"
+        cp "$persona" "$OF_HOME/.coder/AGENTS.md"
+    else
+        cp "$persona" "$OF_WORKSPACE/AGENTS.md"
+    fi
     cp "$persona" "$OF_WORKSPACE/$role.agent.md"
     mkdir -p "$OF_WORKSPACE/.agents/skills" "$OF_WORKSPACE/.agents/commands"
     if [ -f "$manifest" ]; then
@@ -529,6 +488,11 @@ of_install_role_instructions() {
     else
         of_fatal "hosted skill manifest is missing $manifest"
     fi
+    if ! git -C "$OF_WORKSPACE" ls-files --error-unmatch -- \
+        .agents/skills/shared-claude-api/SKILL.md >/dev/null 2>&1; then
+        rm -f "$OF_WORKSPACE/.agents/skills/shared-claude-api/SKILL.md"
+        rmdir "$OF_WORKSPACE/.agents/skills/shared-claude-api" 2>/dev/null || true
+    fi
     if [ -d "$root/plugin/commands" ]; then
         cp -R "$root/plugin/commands/." "$OF_WORKSPACE/.agents/commands/"
     elif [ -d "$ASSETS_DIR/plugin/commands" ]; then
@@ -540,9 +504,10 @@ of_install_role_instructions() {
     exclude=$(git -C "$OF_WORKSPACE" rev-parse --absolute-git-dir)/info/exclude
     mkdir -p "$(dirname "$exclude")"
     touch "$exclude"
-    for pattern in /AGENTS.md "/$role.agent.md" '/.agents/skills/' '/.agents/commands/' /CODING.md /SECURITY.md /REVIEW.md; do
+    for pattern in /AGENTS.md "/$role.agent.md" '/.agents/skills/' '/.agents/commands/' '/.agents/.openflows-runtime-assets' /CODING.md /SECURITY.md /REVIEW.md; do
         grep -qxF -- "$pattern" "$exclude" || printf '\n%s\n' "$pattern" >> "$exclude"
     done
+    touch "$OF_WORKSPACE/.agents/.openflows-runtime-assets"
     of_log "Installed hosted instructions for $role"
 }
 
@@ -602,7 +567,6 @@ of_drop_runtime_session() {
 #   OF_GITHUB_ACCESS     required|optional (default): GitHub credentials for git
 #   OF_GITHUB_API_TOKEN  true: also store the API-purpose token for pull requests
 #   OF_GIT_IDENTITY      required|optional|none (default): git author identity
-#   OF_ROLE_HOOKS        true: install the role's agent hooks
 #   OF_CHECKOUT          default (default): stay on the default head;
 #                        assignment: resume OF_TARGET_BRANCH, else OF_WORKER/OF_TICKET
 # Readiness is reported only after the checkout and the role instructions exist.
@@ -621,7 +585,6 @@ of_bootstrap_worker() {
     [ -z "$api" ] || of_store_api_token
     [ "$identity" = none ] || of_configure_git_identity "$identity"
     of_install_artifact_bundle
-    [ "${OF_ROLE_HOOKS:-false}" != true ] || of_install_role_hooks "$OF_ROLE"
     case "${OF_CHECKOUT:-default}" in
         assignment)
             of_acquire_repository "${OF_REPO_URL:-}"
@@ -633,6 +596,7 @@ of_bootstrap_worker() {
     of_start_credential_refresh ${api:+--api-token}
     of_require_repository
     of_install_role_instructions "$OF_ROLE"
+    of_install_coder_mcp
     of_release_privileges
     of_signal_manager_ready
     of_drop_runtime_session
@@ -656,6 +620,14 @@ of_bootstrap_controller() {
     of_resolve_github_tokens
     of_store_git_credentials required
     of_sync_controller_repository "${OF_REPO_URL:-}"
+    # Legacy local images have no role image bundle; their Provisioner supplies
+    # the embedded assets after startup.
+    if [ -d "$OF_WORKSPACE/.git" ] && [ -n "${ASSETS_DIR:-}" ]; then
+        of_install_role_instructions nexus
+    elif [ ! -d "$OF_WORKSPACE/.git" ]; then
+        of_log "WARNING: controller commands unavailable until a repository is checked out"
+    fi
+    of_install_coder_mcp
     # Local mode only: a hosted worker clones with its own brokered credential,
     # so there is no shared volume to seed.
     of_hosted || of_refresh_golden_seed "${OF_REPO_URL:-}"

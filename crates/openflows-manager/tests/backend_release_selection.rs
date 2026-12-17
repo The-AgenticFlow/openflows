@@ -145,6 +145,7 @@ fn build_dual_backend_v2_artifacts(
     }
 
     let manifest = TemplateManifest {
+        program_image_digest: None,
         schema_version: TemplateManifest::CURRENT_V2_SCHEMA_VERSION,
         release: spec.release_name.to_string(),
         required_roles: Role::ALL.to_vec(),

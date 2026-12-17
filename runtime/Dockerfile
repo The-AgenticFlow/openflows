@@ -46,6 +46,9 @@ RUN apt-get update \
     && chown -R coder:coder /home/coder
 
 COPY --from=programs /usr/local/bin/openflows /usr/local/bin/openflows-harness /usr/local/bin/
+# Docker initializes a new program volume from this directory on container start.
+RUN mkdir -p /opt/openflows/programs \
+    && ln /usr/local/bin/openflows /usr/local/bin/openflows-harness /opt/openflows/programs/
 COPY lib/bootstrap.sh /opt/openflows/runtime/lib/bootstrap.sh
 COPY bin/openflows-credential-refresh /opt/openflows/runtime/bin/openflows-credential-refresh
 COPY VERSION /opt/openflows/runtime/VERSION

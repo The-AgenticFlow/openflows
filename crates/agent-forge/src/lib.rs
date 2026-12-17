@@ -199,30 +199,48 @@ impl ForgePairNode {
         let mut pending_prs: Vec<Value> =
             store.get_typed(KEY_PENDING_PRS).await.unwrap_or_default();
 
-        // Check if this PR is already in pending_prs
-        let already_tracked = pending_prs
-            .iter()
-            .any(|p| p["number"].as_u64() == Some(pr_info.pr_number));
-
-        if !already_tracked {
-            info!(
-                ticket_id,
-                pr_number = pr_info.pr_number,
-                branch = %pr_info.branch,
-                "Syncing harness PR info to pending_prs"
-            );
-
-            pending_prs.push(json!({
-                "number": pr_info.pr_number,
-                "ticket_id": ticket_id,
-                "head_branch": pr_info.branch,
-                "title": pr_info.title,
-                "worker_id": worker_id,
-                "source": "harness",
-            }));
-
-            store.set(KEY_PENDING_PRS, json!(pending_prs)).await;
+        // Discovery can track a PR before its ticket id resolves (an id that the
+        // GitHub matcher rejected, or a race with Nexus). Bind it here instead of
+        // skipping, or the PR stays unticketable and no /address_review can be built.
+        if let Some(existing) = pending_prs
+            .iter_mut()
+            .find(|p| p["number"].as_u64() == Some(pr_info.pr_number))
+        {
+            let unbound = existing["ticket_id"]
+                .as_str()
+                .is_none_or(|id| id.is_empty());
+            if unbound {
+                info!(
+                    ticket_id,
+                    pr_number = pr_info.pr_number,
+                    "Binding the ticket to a PR that was tracked without one"
+                );
+                existing["ticket_id"] = json!(ticket_id);
+                if existing["worker_id"].is_null() {
+                    existing["worker_id"] = json!(worker_id);
+                }
+                store.set(KEY_PENDING_PRS, json!(pending_prs)).await;
+            }
+            return;
         }
+
+        info!(
+            ticket_id,
+            pr_number = pr_info.pr_number,
+            branch = %pr_info.branch,
+            "Syncing harness PR info to pending_prs"
+        );
+
+        pending_prs.push(json!({
+            "number": pr_info.pr_number,
+            "ticket_id": ticket_id,
+            "head_branch": pr_info.branch,
+            "title": pr_info.title,
+            "worker_id": worker_id,
+            "source": "harness",
+        }));
+
+        store.set(KEY_PENDING_PRS, json!(pending_prs)).await;
     }
 }
 

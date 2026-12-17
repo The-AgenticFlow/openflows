@@ -4,7 +4,6 @@
       "id": "forge",
       "enabled": true,
       "max_instances": 2,
-      "cli": "claude",
       "skills": [
         "forge-coding",
         "forge-planning",

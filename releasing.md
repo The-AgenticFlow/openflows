@@ -103,6 +103,18 @@ PR "locks in" the new version and triggers the tag + GitHub Release.
    failed jobs of `Release Assets`; re-runs overwrite files rather than error. A
    published release can't be completed later.
 
+For a schema 3 workspace-runtime release, template packaging resolves the digest of
+the OpenFlows workspace image for the release tag and records it in
+`manifest.json` as `program_image_digest`. Each role archive includes the same
+digest. Docker seeds a workspace-specific volume from that image. Kubernetes
+copies the two executables into a pod volume during initialization. Both
+mount the programs read-only at `/opt/openflows/programs`.
+
+Use an explicit runtime tag and `allow_candidate_runtime=true` on a test draft
+to exercise a candidate. Normal releases require a compatible manifest. For
+rollback, provision from the earlier published template manifest and archives,
+which identify both images. Schema 2 runtimes use their bundled programs.
+
 To test this flow, use a fork with immutable releases on: push a tag
 `openflows-X.Y.Z`, create a draft release for it, then dispatch `release-assets.yml`
 on your branch with `wait_for_images` off. Use a version newer than the latest

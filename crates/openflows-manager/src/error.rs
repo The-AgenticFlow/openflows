@@ -153,9 +153,21 @@ pub fn to_http_response(error: &ManagerError) -> (u16, serde_json::Value) {
 
 fn api_status(code: &str) -> u16 {
     match code {
-        "NOT_FOUND" | "RESOURCE_NOT_FOUND" => 404,
-        "CONFLICT" | "INSTALLATION_ALREADY_BOUND" | "CODER_SCOPE_MISMATCH" => 409,
-        "INVALID_INPUT" | "DEVICE_CODE_INVALID" => 422,
+        "NOT_FOUND" | "RESOURCE_NOT_FOUND" | "ISSUE_NOT_FOUND" => 404,
+        "CONFLICT"
+        | "ACTION_STALE"
+        | "ACTION_EXPIRED"
+        | "INSTALLATION_ALREADY_BOUND"
+        | "CODER_SCOPE_MISMATCH"
+        | "VERSION_CONFLICT"
+        | "BACKLOG_DUPLICATE"
+        | "BACKLOG_ITEM_ARCHIVED"
+        | "BACKLOG_ITEM_ACTIVE" => 409,
+        "INVALID_INPUT"
+        | "DEVICE_CODE_INVALID"
+        | "RECIPIENT_INELIGIBLE"
+        | "ISSUE_IS_PULL_REQUEST"
+        | "ISSUE_CLOSED" => 422,
         "UNAUTHORIZED"
         | "MISSING_AUTH"
         | "AUTH_FAILED"

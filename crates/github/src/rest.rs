@@ -17,7 +17,9 @@ use std::time::Duration;
 use tokio::time::sleep;
 use tracing::{debug, info, warn};
 
-mod docs;
+pub(crate) mod docs;
+mod issues;
+pub use issues::{GitHubIssueResponse, GitHubLabel};
 const MAX_RETRIES: u32 = 3;
 const RETRY_BASE_DELAY: Duration = Duration::from_secs(1);
 
@@ -893,18 +895,6 @@ impl GithubRestClient {
         Ok(pr.number)
     }
 
-    pub async fn list_open_issues(
-        &self,
-        owner: &str,
-        repo: &str,
-    ) -> Result<Vec<GitHubIssueResponse>> {
-        let url = format!(
-            "{}/repos/{}/{}/issues?state=open&per_page=100",
-            self.api_base, owner, repo
-        );
-        self.get_json(&url).await
-    }
-
     /// Get the authenticated user's login name using the current token.
     /// Calls GET /user and returns the "login" field.
     pub async fn get_authenticated_user_login(&self) -> Result<String> {
@@ -1323,30 +1313,7 @@ fn is_status_api_forbidden(err: &anyhow::Error) -> bool {
         && (msg.contains("not accessible") || msg.contains("forbidden"))
 }
 
-fn extract_ticket_id(title: &str, body: &Option<String>, branch: &str) -> Option<String> {
-    if let Some(ticket) = docs::docs_branch_ticket(branch) {
-        return ticket;
-    }
-    let patterns = [
-        regex::Regex::new(r"T-(\d+)").ok(),
-        regex::Regex::new(r"#(\d+)").ok(),
-    ];
-
-    for pattern in patterns.iter().flatten() {
-        if let Some(caps) = pattern.captures(title) {
-            return Some(format!("T-{}", &caps[1]));
-        }
-        if let Some(body) = body {
-            if let Some(caps) = pattern.captures(body) {
-                return Some(format!("T-{}", &caps[1]));
-            }
-        }
-        if let Some(caps) = pattern.captures(branch) {
-            return Some(format!("T-{}", &caps[1]));
-        }
-    }
-    None
-}
+pub(crate) use crate::ticket_id::extract_ticket_id;
 
 fn tail_log(log: &str, max_lines: usize) -> String {
     let lines: Vec<&str> = log.lines().collect();
@@ -1549,15 +1516,6 @@ struct MergeResponse {
 #[derive(Deserialize)]
 struct ContentEntry {
     name: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct GitHubIssueResponse {
-    pub number: u64,
-    pub title: String,
-    pub body: Option<String>,
-    pub html_url: String,
-    pub pull_request: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]

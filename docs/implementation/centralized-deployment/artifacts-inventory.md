@@ -1,7 +1,7 @@
 # Workspace artifact delivery: inventory
 
 A role workspace cannot boot without three things that do not come from git: the
-immutable role assets (persona, skills, commands, standards, hooks), a repository
+immutable role assets (persona, skills, commands, standards, MCP config), a repository
 to work in, and the flow state it shares with the other roles. This page records
 where each of them comes from today, per backend, so the shared Docker volume can
 be removed or kept deliberately instead of guessed at.
@@ -16,7 +16,7 @@ artifact tree for local installations and the golden repository seed on both.
 | Need | Who reads it | Who provides it today |
 | --- | --- | --- |
 | Persona, skills, commands, standards, registry | Nexus from its own tree, every worker through its agent loop | Artifact bundle |
-| Hooks | The worker's agent CLI, through `settings.json` | Artifact bundle |
+| Coder MCP config | Coder Chat, from the agent working directory `.mcp.json` | Artifact bundle, installed after checkout |
 | A checkout of the tenant repository | Forge, Sentinel, Vessel, Lore | Golden repository seed, then git |
 | Dispatch, plans, status, handoffs, gates, verification results | All roles | Tenant Redis namespace |
 | Scratch and untracked files | Each workspace only | The workspace volume |
@@ -25,20 +25,11 @@ artifact tree for local installations and the golden repository seed on both.
 
 The bundle is compiled into the binary that ships it, so a release cannot serve
 assets it did not build. [`crates/workspace-assets/src/lib.rs`](../../../crates/workspace-assets/src/lib.rs)
-embeds 52 files:
-
-| Group | Files |
-| --- | --- |
-| Hooks, per role | 19 (forge 8, sentinel 6, vessel 2, nexus 2, lore 1) |
-| Commands | 14 |
-| Skills | 9 |
-| Personas | 5 |
-| Standards | 3 |
-| MCP config and `agent/registry.json` | 2 |
-
-`workspace_assets::tree()` lays those 52 files out under `orchestration/`,
-mirrors the 19 hooks at `plugin/hooks/<role>/`, and adds one `<role>.skills`
-manifest per registry role, for 75 files in the layout the templates read.
+embeds the role personas, commands, skills, standards, registry and an empty
+Coder `.mcp.json` default. `workspace_assets::tree()` lays these under
+`orchestration/`, includes the MCP config at `orchestration/plugin/mcp/.mcp.json`, and adds a
+`<role>.skills` manifest for each registry role. The bootstrap copies the MCP
+config to the checkout root unless the repository already owns one.
 `workspace_assets::archive()` serialises that tree into a gzipped tar with sorted
 entries and a zeroed mtime, uid and gid, so the same source always produces the
 same bytes and `digest()` is a stable identifier for a release.
@@ -108,7 +99,7 @@ One thing, in one mode:
 1. **The artifact tree and the golden seed in local mode.** The controller
    resolves its own tree from `OPENFLOWS_HOME`, the executable directory or the
    working directory, materialising any bundled file that is missing, then
-   publishes `plugin/hooks/` and `orchestration/` into `ARTIFACTS_DIR` and keeps
+   publishes `orchestration/` into `ARTIFACTS_DIR` and keeps
    the tenant clone at `$ARTIFACTS_DIR/repo`. Local workers read that mounted
    copy, because only the hosted path fetches from the Manager.
 
@@ -151,7 +142,7 @@ change still boots:
 | --- | --- |
 | `/home/coder/.openflows/bundle` | Installed immutables in hosted mode |
 | `/home/coder/.openflows/artifacts` | Mounted artifact tree and golden seed in local mode |
-| `/home/coder/.openflows/hooks` | Hooks copied out of the artifact tree before the agent loop starts |
+| `/home/coder/workspace/.mcp.json` | Coder MCP config in the agent working directory |
 | `/home/coder/workspace` | The checkout |
 
 ## Test coverage this needs

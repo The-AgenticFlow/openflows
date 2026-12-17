@@ -214,6 +214,31 @@ impl InfraConfig {
     }
 }
 
+/// Mask the password in a URL so it can be logged: `scheme://user:secret@host` becomes
+/// `scheme://user:***@host`. A userinfo with no `:` is a bare token and is masked whole.
+pub fn redact_url_credentials(url: &str) -> String {
+    let Some(scheme_end) = url.find("://") else {
+        return url.to_string();
+    };
+    let authority_start = scheme_end + 3;
+    let rest = &url[authority_start..];
+    let authority_len = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_len];
+    // The last '@' ends the userinfo, so an '@' inside the password is still masked.
+    let Some(at) = authority.rfind('@') else {
+        return url.to_string();
+    };
+    let masked = match authority[..at].split_once(':') {
+        Some((user, _)) => format!("{user}:***"),
+        None => "***".to_string(),
+    };
+    format!(
+        "{}{masked}{}",
+        &url[..authority_start],
+        &url[authority_start + at..]
+    )
+}
+
 /// OpenFlows tenant / namespace configuration.
 ///
 /// `OPENFLOWS_TENANT` has no compile-time default so that the controller and
@@ -758,6 +783,41 @@ mod tests {
                 .as_deref(),
             Some("app-user-token")
         );
+    }
+
+    #[test]
+    fn redact_url_credentials_masks_the_password() {
+        assert_eq!(
+            redact_url_credentials("redis://tenant-ctl:s3cr3t@redis.svc:6379/0"),
+            "redis://tenant-ctl:***@redis.svc:6379/0"
+        );
+        // An '@' inside the password must not leak the tail of it.
+        assert_eq!(
+            redact_url_credentials("redis://user:p@ss:word@host:6379"),
+            "redis://user:***@host:6379"
+        );
+        // Empty user, password only.
+        assert_eq!(
+            redact_url_credentials("redis://:secret@host"),
+            "redis://:***@host"
+        );
+        // Bare token as userinfo.
+        assert_eq!(
+            redact_url_credentials("https://tok@host/p"),
+            "https://***@host/p"
+        );
+    }
+
+    #[test]
+    fn redact_url_credentials_leaves_urls_without_credentials_alone() {
+        for url in [
+            "redis://localhost:6379",
+            "http://host/path?email=a@b.c",
+            "not a url",
+            "",
+        ] {
+            assert_eq!(redact_url_credentials(url), url);
+        }
     }
 
     #[test]

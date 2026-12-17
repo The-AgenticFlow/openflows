@@ -12,6 +12,7 @@
 //! File I/O in workspaces uses the `exec` API (run `cat`/`tee`/`mkdir` commands).
 
 pub mod bootstrap;
+mod chat_history;
 pub mod types;
 
 #[cfg(feature = "chats-api")]
@@ -2373,52 +2374,6 @@ impl CoderClient {
         }
     }
 
-    /// Get recent messages from a Chat.
-    /// GET /api/v2/chats/{chat_id}/messages?after_id={id}&limit={n}
-    pub async fn get_chat_messages(
-        &self,
-        chat_id: &str,
-        limit: u64,
-    ) -> Result<Vec<crate::types::ChatMessage>> {
-        let resp = self
-            .authenticated_request(
-                reqwest::Method::GET,
-                &format!("/api/v2/chats/{}/messages?limit={}", chat_id, limit),
-            )
-            .send()
-            .await
-            .context("Failed to get chat messages")?;
-
-        if resp.status().is_success() {
-            let body: serde_json::Value = resp.json().await?;
-            let mut messages: Vec<crate::types::ChatMessage> = body
-                .get("messages")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|v| serde_json::from_value(v.clone()).ok())
-                        .collect()
-                })
-                .unwrap_or_default();
-            // Queued follow-ups are accepted deliveries too. Include them so
-            // callers can reconcile an uncertain POST response before retrying
-            // and avoid scheduling the same agent turn twice.
-            if let Some(queued) = body.get("queued_messages").and_then(|v| v.as_array()) {
-                messages.extend(queued.iter().filter_map(|value| {
-                    let mut message: crate::types::ChatMessage =
-                        serde_json::from_value(value.clone()).ok()?;
-                    message.role = "user".into();
-                    Some(message)
-                }));
-            }
-            Ok(messages)
-        } else {
-            let status = resp.status();
-            let body = resp.text().await.unwrap_or_default();
-            bail!("Failed to get chat messages ({}): {}", status, body)
-        }
-    }
-
     /// Archive a Chat (soft delete).
     /// PATCH /api/v2/chats/{chat_id}
     pub async fn archive_chat(&self, chat_id: &str) -> Result<()> {
@@ -2686,68 +2641,6 @@ fn shell_escape(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-/// Resolve the host-side CLI binary path for a given agent CLI name, to expose
-/// it to Coder workspace templates via the `host_cli_binary` parameter.
-///
-/// Coder agent modules (e.g. `claude-code`, `codex`) install the CLI by
-/// downloading it at workspace startup. When the download endpoint is slow or
-/// unreachable (common behind corporate egress), workspaces boot without the
-/// CLI on PATH and every agent spawn dies with `sh: <cli>: not found`.
-///
-/// This helper lets operators reuse an already-installed host binary by
-/// bind-mounting it read-only into the workspace (see the `host_cli_binary`
-/// variable in the `openflows-*` templates). The binary is typically a
-/// self-contained ELF with only glibc deps, so it runs unchanged inside the
-/// Ubuntu-based workspace container.
-///
-/// Resolution order:
-/// 1. `HOST_<CLI>_BINARY` env var (e.g. `HOST_CLAUDE_BINARY`,
-///    `HOST_CODEX_BINARY`) — an absolute path on the host; symlinks are
-///    resolved so the bind mount targets the real ELF, not a broken link.
-/// 2. Auto-detect: run `command -v <cli_name>` on the host and canonicalize.
-/// 3. Empty string if neither yields a path (the module's installer is used
-///    instead, preserving the original behavior).
-pub fn resolve_host_cli_binary(cli_name: &str) -> String {
-    let env_key = format!(
-        "HOST_{}_BINARY",
-        cli_name.to_ascii_uppercase().replace('-', "_")
-    );
-    if let Ok(p) = std::env::var(&env_key) {
-        let trimmed = p.trim().to_string();
-        if trimmed.is_empty() {
-            return String::new();
-        }
-        return canonicalize_host_path(&trimmed);
-    }
-    // Auto-detect via `command -v <cli_name>` on the host. This runs on the
-    // orchestrator host (where openflows runs), which is the same Docker host
-    // that provisions workspaces, so the resolved path is valid for a bind mount.
-    if let Ok(out) = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(format!("command -v {}", shell_escape(cli_name)))
-        .output()
-    {
-        if out.status.success() {
-            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if !s.is_empty() {
-                return canonicalize_host_path(&s);
-            }
-        }
-    }
-    String::new()
-}
-
-fn canonicalize_host_path(p: &str) -> String {
-    // Resolve symlinks so the bind mount targets the real ELF (e.g. /usr/bin/claude
-    // -> /usr/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe). Fall back
-    // to the raw path if canonicalization fails (std::fs::canonicalize errors on
-    // non-existent paths).
-    match std::fs::canonicalize(p) {
-        Ok(resolved) => resolved.to_string_lossy().into_owned(),
-        Err(_) => p.to_string(),
-    }
-}
-
 #[cfg(test)]
 mod http_mock {
     use std::net::SocketAddr;
@@ -2969,6 +2862,10 @@ mod http_mock {
                 "200 OK",
                 r#"{"messages":[{"id":44,"chat_id":"history","role":"assistant","content":[{"type":"text","text":"working"}]}],"queued_messages":[{"id":45,"chat_id":"history","content":[{"type":"text","text":"follow-up marker"}]}]}"#.to_string(),
             ),
+            ("GET", "/api/v2/chats/history/messages?limit=200&after_id=0") => (
+                "200 OK",
+                r#"{"messages":[{"id":1,"chat_id":"history","role":"user","content":[{"type":"text","text":"first message"}]}]}"#.to_string(),
+            ),
             ("POST", "/api/v2/files") => (
                 "201 Created",
                 r#"{"hash":"file-hash-1"}"#.to_string(),
@@ -3134,6 +3031,18 @@ mod tests {
         assert_eq!(messages[1].id, "45");
         assert_eq!(messages[1].role, "user");
         assert_eq!(messages[1].content_raw[0]["text"], "follow-up marker");
+        server.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn chat_history_can_start_at_the_first_message() {
+        let server = super::http_mock::HttpMock::new().await.unwrap();
+        let client = crate::CoderClient::new(&server.url(), "test-token");
+        let messages = client
+            .get_chat_messages_after("history", 200, Some("0"))
+            .await
+            .unwrap();
+        assert_eq!(messages[0].id, "1");
         server.shutdown().await;
     }
 
