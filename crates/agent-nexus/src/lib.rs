@@ -512,7 +512,6 @@ Before significant work, read the relevant skill file to understand the workflow
 
         let mut new_prs = Vec::new();
         let mut tracked_prs_updated = false;
-        let mut open_numbers = Vec::new();
         let tickets: Vec<Ticket> = store.get_typed(KEY_TICKETS).await.unwrap_or_default();
 
         for pr in &gh_prs {
@@ -521,7 +520,6 @@ Before significant work, read the relevant skill file to understand the workflow
             {
                 continue;
             }
-            open_numbers.push((pr.ticket_id.clone(), pr.number));
             if known_numbers.contains(&pr.number) {
                 if let Some(existing) = pending_prs
                     .iter_mut()
@@ -852,9 +850,6 @@ Before significant work, read the relevant skill file to understand the workflow
                 store.set(KEY_TICKETS, json!(tickets)).await;
             }
         }
-
-        self.settle_tracked_prs(store, &client, (owner, repo_name), &open_numbers)
-            .await;
 
         Ok(())
     }

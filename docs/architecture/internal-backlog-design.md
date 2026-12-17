@@ -283,8 +283,8 @@ reviews do not change.
 | `AwaitingHuman` | `needs_input`, claim held. Human recovery happens via the existing email/CLI paths. |
 | Issue closed upstream | `closed_upstream`, claim released, item stays visible until archived. Reopening the issue lets a human mark it ready again. |
 | Issue deleted / transferred | Same as closed, with `blocked_reason=ISSUE_GONE`. |
-| PR merged | `done` (§11.1), including a merge a person does on GitHub: NEXUS checks a tracked PR that left the open list. |
-| PR closed without merge while in review | `failed`; a person can requeue the item. |
+| PR merged | `done` (§11.1), including a merge a person does on GitHub: NEXUS checks every tracked PR that left the open list, records the merge in the ticket's lifecycle, and reports `done`. While a PR's outcome is unknown the card stays `in_review`, so a failed GitHub lookup cannot release the claim early. |
+| PR closed without merge while in review | `failed`; a person can requeue the item. A ticket with another PR still open is left alone. |
 | `tenant clean` | Redis tickets reset as today. Backlog rows keep membership. Claims are released and non-terminal items return to `queued`. |
 | `tenant clean-all` | Same. Redis is wiped, Postgres is untouched. |
 | Tenant stopped | Board readable and editable. Progress is frozen with a "last report" timestamp. |
