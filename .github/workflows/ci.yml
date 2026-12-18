@@ -119,6 +119,16 @@ jobs:
       - name: Run cargo doc
         run: cargo doc --locked --workspace --no-deps --all-features
 
+  manager-config-docs:
+    name: Manager config reference
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: Check environment key coverage
+        run: python3 scripts/check_manager_config_docs.py
+
   cargo-machete:
     name: Unused Dependencies
     runs-on: ubuntu-latest
@@ -382,6 +392,7 @@ jobs:
       - cargo-test
       - manager-postgres
       - cargo-doc
+      - manager-config-docs
       - cargo-machete
       - shell-tests
       - typos
