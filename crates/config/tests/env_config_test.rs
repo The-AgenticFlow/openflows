@@ -115,6 +115,10 @@ fn env_config_from_env_and_controller_validation() {
         "CODER_SESSION_TOKEN",
         "OPENFLOWS_TENANT",
         "GITHUB_REPOSITORY",
+        "OF_MANAGER_URL",
+        "OPENFLOWS_MANAGER_URL",
+        "OF_RUNTIME_ACCESS_TOKEN",
+        "OF_RUNTIME_REFRESH_TOKEN",
     ]);
     guard.unset_all();
     std::env::set_var("CODER_SESSION_TOKEN", "fake-token");
