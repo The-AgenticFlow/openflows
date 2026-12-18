@@ -12,7 +12,7 @@
 //!   OPENFLOWS_SECRET_PROVIDER=filesystem \
 //!   OPENFLOWS_SECRET_DIR=/path/to/staging/secrets \
 //!   OPENFLOWS_SMOKE_SMTP_USERNAME=relay \
-//!   OPENFLOWS_SMOKE_SMTP_CREDENTIALS_REF=staging/relay-password \
+//!   OPENFLOWS_SMOKE_SMTP_CREDENTIALS_REF=relay-password \
 //!   cargo test -p openflows-manager --test human_intervention_smoke -- --ignored
 //!
 //! Credentials come from the Manager secret provider via
