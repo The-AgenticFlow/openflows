@@ -87,8 +87,10 @@ async fn mail_outage_retries_the_same_delivery_and_keeps_the_request() {
     );
     assert!(journey.capture.captured().is_empty());
     // The retry waits for its backoff; nothing is sent before then.
-    journey.deliver_all_mail().await;
+    journey.mail.run_once().await.unwrap();
     assert_eq!(journey.capture.attempts(), 1);
+    assert_eq!(attempt_statuses(&journey, delivery).await, ["retry"]);
+    assert!(journey.capture.captured().is_empty());
     sqlx::query("UPDATE human_notification_deliveries SET retry_at=NULL WHERE id=$1")
         .bind(delivery)
         .execute(&journey.pool)
@@ -171,12 +173,14 @@ async fn mail_outage_retries_the_same_delivery_and_keeps_the_request() {
     .execute(&journey.pool)
     .await
     .unwrap();
-    journey.deliver_all_mail().await;
+    journey.mail.run_once().await.unwrap();
     assert_eq!(
         journey.capture.attempts(),
         4,
         "a live lease blocks a second send"
     );
+    assert!(attempt_statuses(&journey, claimed).await.is_empty());
+    assert_eq!(journey.capture.captured().len(), 1);
     sqlx::query("UPDATE human_notification_deliveries SET lease_expires_at=now()-interval '1 second' WHERE id=$1")
         .bind(claimed)
         .execute(&journey.pool)

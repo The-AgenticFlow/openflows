@@ -8,6 +8,9 @@
 //!
 //!   OPENFLOWS_SMOKE_SMTP_HOST=smtp.example.com \
 //!   OPENFLOWS_SMOKE_SMTP_FROM='OpenFlows <noreply@example.com>' \
+//!   OPENFLOWS_SMOKE_SMTP_TO=operator@example.com \
+//!   OPENFLOWS_SECRET_PROVIDER=filesystem \
+//!   OPENFLOWS_SECRET_DIR=/path/to/staging/secrets \
 //!   OPENFLOWS_SMOKE_SMTP_USERNAME=relay \
 //!   OPENFLOWS_SMOKE_SMTP_CREDENTIALS_REF=staging/relay-password \
 //!   cargo test -p openflows-manager --test human_intervention_smoke -- --ignored
@@ -31,10 +34,11 @@ use uuid::Uuid;
 
 const SMTP_HOST: &str = "OPENFLOWS_SMOKE_SMTP_HOST";
 const SMTP_FROM: &str = "OPENFLOWS_SMOKE_SMTP_FROM";
+const SMTP_TO: &str = "OPENFLOWS_SMOKE_SMTP_TO";
 const SMTP_USERNAME: &str = "OPENFLOWS_SMOKE_SMTP_USERNAME";
 const SMTP_CREDENTIALS_REF: &str = "OPENFLOWS_SMOKE_SMTP_CREDENTIALS_REF";
 
-async fn pending_delivery(db: &TestDb) -> Uuid {
+async fn pending_delivery(db: &TestDb, recipient: &str) -> Uuid {
     let pool = db.pool();
     let owner = insert_user(pool).await.unwrap();
     let org = insert_organization_with_owner(pool, "smoke", owner)
@@ -56,7 +60,7 @@ async fn pending_delivery(db: &TestDb) -> Uuid {
         .unwrap();
     sqlx::query("INSERT INTO user_email_contacts (user_id,email,provider,provider_subject,verified_at) VALUES ($1,$2,'github',$3,now())")
         .bind(owner)
-        .bind("to@example.test")
+        .bind(recipient)
         .bind("smoke-ticket")
         .execute(pool)
         .await
@@ -103,9 +107,11 @@ async fn staging_smtp_delivers_a_stable_message_id() {
         eprintln!("skipping: {SMTP_HOST} is not set (CI never sets it)");
         return;
     };
-    let from = std::env::var(SMTP_FROM)
-        .ok()
-        .unwrap_or_else(|| "OpenFlows <noreply@example.test>".to_owned());
+    let recipient = std::env::var(SMTP_TO).expect("staging SMTP recipient is required");
+    recipient
+        .parse::<lettre::Address>()
+        .expect("staging SMTP recipient must be a valid address");
+    let from = std::env::var(SMTP_FROM).expect("staging SMTP sender is required");
     let username = std::env::var(SMTP_USERNAME).ok();
     let credentials_ref = std::env::var(SMTP_CREDENTIALS_REF).ok();
     let config = MailConfig {
@@ -119,29 +125,26 @@ async fn staging_smtp_delivers_a_stable_message_id() {
         timeout_secs: 30,
         rate_per_minute: 10,
     };
-    let services = common::services_with_auth(
-        openflows_manager::db::Db::from_pool(db.pool().clone()),
-        std::sync::Arc::new(common::FixtureGithubAuth::new(common::FixtureUser {
-            id: 78002,
-            login: "smoke".into(),
-            display_name: "Smoke".into(),
-        })),
-        "https://manager.example.test",
-    );
     let credentials = match &config.credentials_ref {
-        Some(reference) => Some(
-            String::from_utf8(
-                services
-                    .secret_provider
-                    .get(reference)
-                    .await
-                    .expect("SMTP credentials secret must resolve"),
+        Some(reference) => {
+            let provider_name = std::env::var(openflows_manager::config::SECRET_PROVIDER_ENV)
+                .expect("set OPENFLOWS_SECRET_PROVIDER for authenticated SMTP");
+            let provider = openflows_manager::server::resolve_secret_provider(&provider_name)
+                .await
+                .expect("configured secret provider must resolve");
+            Some(
+                String::from_utf8(
+                    provider
+                        .get(reference)
+                        .await
+                        .expect("SMTP credentials secret must resolve"),
+                )
+                .expect("SMTP credentials secret must be UTF-8"),
             )
-            .unwrap(),
-        ),
+        }
         None => None,
     };
-    let delivery = pending_delivery(&db).await;
+    let delivery = pending_delivery(&db, &recipient).await;
     let worker = MailWorker::smtp(
         db.pool().clone(),
         &config,
