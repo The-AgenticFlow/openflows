@@ -505,8 +505,10 @@ impl Lifecycle {
                 next.merge_pending = false;
             }
             Event::ReconcileMerged { number, sha } => {
+                // VESSEL records merges it sees; NEXUS records the ones a
+                // person made on GitHub before VESSEL looked.
                 ensure!(
-                    actor == "vessel" && number > 0 && !sha.is_empty(),
+                    matches!(actor.as_str(), "vessel" | "nexus") && number > 0 && !sha.is_empty(),
                     "External merge requires GitHub evidence"
                 );
                 next.phase = Phase::Done;

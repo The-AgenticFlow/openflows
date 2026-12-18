@@ -11,7 +11,11 @@ impl NexusNode {
                 let result: Result<()> = async {
                 let lifecycle = store.lifecycle(&ticket.id).await?;
                 let source_key = format!("{:x}", Sha256::digest(serde_json::to_vec(&lifecycle)?));
-                let action = if !matches!(ticket.status, TicketStatus::AwaitingHuman { .. })
+                // A ticket that has ended (merged, or stopped because its PR was
+                // closed) has nothing left for a person to approve.
+                let ended = ticket.status.is_terminal();
+                let action = if !ended
+                    && !matches!(ticket.status, TicketStatus::AwaitingHuman { .. })
                     && lifecycle.phase == config::lifecycle::Phase::Submit
                     && lifecycle.pr_number.is_some()
                     && lifecycle.head.is_some()
