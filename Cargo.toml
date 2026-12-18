@@ -55,9 +55,6 @@ serde-saphyr = { version = "2", default-features = false, features = ["deseriali
 # toml
 toml = "0.8"
 
-# regex
-regex = "1"
-
 # random
 rand = "0.8"
 

@@ -32,6 +32,19 @@ fn keeps_numeric_ids_and_issue_refs_working() {
 }
 
 #[test]
+fn explicit_ticket_in_the_branch_beats_conflicting_pr_text() {
+    assert_eq!(
+        extract_ticket_id(
+            "fix: follow-up to T-12",
+            &Some("T-009 now emits Closes #9".to_string()),
+            "forge/T-691"
+        )
+        .as_deref(),
+        Some("T-691")
+    );
+}
+
+#[test]
 fn explicit_ticket_in_the_branch_beats_an_issue_reference() {
     assert_eq!(
         extract_ticket_id("fix: x", &Some("Closes #5".to_string()), "forge/T-123").as_deref(),
