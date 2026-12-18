@@ -69,6 +69,10 @@ review implementation against the plan as well as test results.
 
 ## Human gates
 
+The [human-intervention maintainer trace](human-intervention-trace.md) follows
+a submit-phase event through email, a human rejection, the versioned lifecycle
+transition, and agent handoff.
+
 The intended design requires human approval at both testing and submit. The
 current reducer still advances from a SENTINEL testing approval directly to
 submit; [#368](https://github.com/The-AgenticFlow/openflows/issues/368) tracks

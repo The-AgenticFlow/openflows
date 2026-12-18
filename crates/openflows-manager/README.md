@@ -111,6 +111,9 @@ still require idempotent adapters and recovery in later work packages.
 
 ## Human-action email delivery
 
+For the request ID, delivery, accepted decision, lifecycle transition, and
+agent handoff relationships, see the [human-intervention maintainer trace](../../docs/architecture/human-intervention-trace.md).
+
 With a local Manager database, email defaults to capture mode. Messages are
 written as `.eml` files under `.openflows/mail-capture` (override with
 `OPENFLOWS_MAIL_CAPTURE_DIR`) and are never sent to a real recipient. The
@@ -150,7 +153,7 @@ states are deleted. NULL workspace slots represent a singleton slot.
 
 Template releases come from an operator-configured source, never
 customer-supplied URLs (see
-[docs/implementation/centralized-deployment/06-hosted-template-releases.md](../../../docs/implementation/centralized-deployment/06-hosted-template-releases.md)):
+[docs/implementation/centralized-deployment/06-hosted-template-releases.md](../../docs/implementation/centralized-deployment/06-hosted-template-releases.md)):
 
 - **Local** (default): packages the checked-in `crates/coder-client/templates`
   directory. For development and tests; requires no network.
