@@ -4,9 +4,9 @@ use crate::rest::docs;
 
 /// Resolve the ticket id for a PR.
 ///
-/// An explicit `T-...` anywhere wins over an issue reference (`#12`), because the
-/// explicit id is what the tenant wrote. Explicit ids are searched in all sources
-/// before any `#N` fallback, so a branch such as `forge/T-123` beats `Closes #5`.
+/// An explicit ticket in the source branch wins over ids in the PR title or body.
+/// If the branch has no ticket, explicit title/body ids win over issue references
+/// such as `#12`.
 pub(crate) fn extract_ticket_id(
     title: &str,
     body: &Option<String>,
@@ -16,8 +16,12 @@ pub(crate) fn extract_ticket_id(
         return ticket;
     }
 
-    // Explicit ids are searched in every source before `#N` is considered, so a
-    // body such as "Closes #5" never beats the branch's `T-123`.
+    // Bind PRs to their source ticket regardless of explicit IDs in PR text.
+    if let Some(ticket) = explicit_ticket(branch) {
+        return Some(ticket);
+    }
+
+    // A body such as "Closes #5" is considered only after explicit ticket IDs.
     let sources = [title, body.as_deref().unwrap_or(""), branch];
     for source in sources {
         if let Some(ticket) = explicit_ticket(source) {

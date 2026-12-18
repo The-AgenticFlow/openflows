@@ -498,7 +498,11 @@ impl Registry {
 mod tests {
     use super::*;
     use std::io::Write;
+    use std::sync::Mutex;
     use tempfile::NamedTempFile;
+
+    // These tests mutate process-wide environment state and must not race.
+    static DEFAULT_CLI_ENV_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn canonical_registry_controls_enabled_roles_and_slots() {
@@ -696,6 +700,7 @@ mod tests {
 
     #[test]
     fn test_effective_default_cli_without_env() {
+        let _guard = DEFAULT_CLI_ENV_LOCK.lock().unwrap();
         // When DEFAULT_CLI env var is not set, should use registry default_cli
         let f = write_temp(sample_registry_json());
         let reg = Registry::load(f.path()).unwrap();
@@ -706,6 +711,7 @@ mod tests {
 
     #[test]
     fn test_effective_default_cli_with_env_override() {
+        let _guard = DEFAULT_CLI_ENV_LOCK.lock().unwrap();
         // When DEFAULT_CLI env var is set, it should override registry default_cli
         let f = write_temp(sample_registry_json());
         let reg = Registry::load(f.path()).unwrap();
@@ -733,6 +739,7 @@ mod tests {
 
     #[test]
     fn test_resolve_cli_backend_env_override() {
+        let _guard = DEFAULT_CLI_ENV_LOCK.lock().unwrap();
         // When agent has no explicit cli, DEFAULT_CLI env var should be used
         let json = r#"{
           "default_cli": "claude",
@@ -759,6 +766,7 @@ mod tests {
 
     #[test]
     fn test_resolve_cli_backend_fallback_chain() {
+        let _guard = DEFAULT_CLI_ENV_LOCK.lock().unwrap();
         // Test the full fallback chain: agent-specific > env var > registry default > hardcoded
         let json = r#"{
           "default_cli": "claude",

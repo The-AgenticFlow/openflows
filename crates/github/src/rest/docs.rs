@@ -184,7 +184,7 @@ mod tests {
         assert_eq!(extract_ticket_id(title, &None, "lore/a/b"), None);
         assert_eq!(
             extract_ticket_id(title, &None, "forge-1/T-9").as_deref(),
-            Some("T-12")
+            Some("T-9")
         );
     }
 
