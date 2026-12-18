@@ -28,6 +28,7 @@ Please make sure these boxes are checked before submitting your pull request.
 - [ ] I ran `cargo clippy` or explained why it was not applicable.
 - [ ] I added or updated tests for new behavior or bug fixes, or explained why tests were not needed.
 - [ ] I updated documentation for user-facing, operational, or architectural changes.
+- [ ] I checked new operator environment keys against the Manager configuration reference (or the owning component's runbook), and checked new or changed HTTP operations against the generated OpenAPI, including auth, status codes, and body schemas.
 - [ ] I proposed an ADR or called out reviewer attention for architectural changes.
 
 ## Notes for Reviewers
