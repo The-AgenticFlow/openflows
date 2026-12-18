@@ -3,6 +3,50 @@
 All notable changes to this project will be documented in this file.
 <!-- markdownlint-disable line-length no-bare-urls ul-style emphasis-style -->
 
+## [2.0.5] - 2026-12-18
+
+### Bug fixes
+
+- GitHub: Bind PR ticket to source branch (7b59639) (@openflows[bot])
+- Handoffs: Do not log the raw provider error payload (ae4f088) (@Christiantyemele)
+- Nexus: Track published PRs before sync_open_prs prunes them (0d06d83) (@Arielpetit)
+- Nexus: Stop requesting submit approval for a ticket that has ended (4d60a67) (@Arielpetit)
+- Nexus: Rename short closure bindings flagged by the spell check (60f3e1c) (@Arielpetit)
+- Nexus: Settle every tracked PR and record merges in the lifecycle (782e61f) (@Arielpetit)
+- Nexus: Move backlog cards when a PR is merged or closed on GitHub (b5f8fee) (@Arielpetit)
+- Operator: Keep going when a local Manager image cannot be pulled (5fa24e8) (@lele-maxwell)
+- Vessel: Respect node line limit (5db25a7) (@Christiantyemele)
+- Vessel: Address merge title review feedback (3c23216) (@Christiantyemele)
+- Vessel: Close the unpadded issue number in merge commit titles (7b5b6c1) (@FORGE)
+
+### Documentation
+
+- Manager: Correct staging SMTP secret reference (d007c91) (@Christiantyemele)
+- Operator: Add a release guide and show running versions (7aafa9f) (@lele-maxwell)
+- Operator: State the Coder licence requirement and the localhost opt-in (bd296e4) (@lele-maxwell)
+
+### Tests
+
+- Coder Client: Stub runtime availability in controller bootstrap (76f70d2) (@Christiantyemele)
+- Config: Isolate runtime environment in env test (4276243) (@openflows[bot])
+- Manager: Address intervention smoke and mail retry review (b46329f) (@Christiantyemele)
+- Manager: Connected human-intervention journey and failure suite ([#663](https://github.com/The-AgenticFlow/openflows/pull/663)) (e2a7e56) (@Christiantyemele)
+- Stabilize workspace verification suite (8c957a0) (@openflows[bot])
+
+### Chores
+
+- Manager: Format intervention integration tests (0d80819) (@Christiantyemele)
+
+
+### Contributors
+
+- @Arielpetit
+- @Christiantyemele
+- @FORGE
+- @lele-maxwell
+
+**Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-2.0.4...openflows-2.0.5
+
 ## [2.0.4] - 2026-12-16
 
 ### Features
@@ -20,12 +64,6 @@ All notable changes to this project will be documented in this file.
 ### Chores
 
 - Runtime: Raise forge and sentinel workspace volumes to 50Gi ([#693](https://github.com/The-AgenticFlow/openflows/pull/693)) (0ba6e09) (@onelrian)
-
-
-### Contributors
-
-- @Christiantyemele
-- @onelrian
 
 **Full Changelog**: https://github.com/The-AgenticFlow/openflows/compare/openflows-2.0.3...openflows-2.0.4
 
