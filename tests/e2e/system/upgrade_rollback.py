@@ -67,7 +67,7 @@ def kit_paths():
         paths += line.strip().rstrip('\\').split()
         if not line.rstrip().endswith('\\'):
             break
-    return [p for p in paths if p != 'RELEASE_VERSION']
+    return [p for p in paths if p not in ('RELEASE_VERSION', 'CONSOLE_VERSION')]
 
 
 def make_kit():
@@ -81,6 +81,7 @@ def make_kit():
             else:
                 shutil.copy2(source, target)
     (KIT / 'RELEASE_VERSION').write_text(OLD + '\n')
+    (KIT / 'CONSOLE_VERSION').write_text('develop\n')
     (KIT / '.env').write_text('OPENFLOWS_SETUP_MODE=binary\n')
 
 
