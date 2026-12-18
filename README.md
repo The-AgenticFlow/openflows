@@ -86,7 +86,7 @@ GitHub issue → NEXUS assigns → FORGE plans → SENTINEL approves the plan
 | **VESSEL** | Watches CI, resolves merge conflicts, and merges approved work. |
 | **LORE** | Maintains documentation and project history when enabled. |
 
-OpenFlows asks for human input when a decision needs it. The full design is in the [system architecture](docs/architecture/openflows-system-architecture.md).
+OpenFlows asks for human input when a decision needs it. The full design is in the [system architecture](docs/architecture/openflows-system-architecture.md). Maintainers can follow a phase event through email, response, state transition, and agent handoff in the [human-intervention trace](docs/architecture/human-intervention-trace.md).
 
 ## Contribute
 

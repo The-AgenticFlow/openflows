@@ -2,9 +2,10 @@
 
 This contract defines the **decision** to request human action, send an
 informational message, or send nothing. The pure classifier and key function are
-in `config::intervention`. Delivery and recipient persistence are follow-on
-integration work; current controllers do not yet use this classifier or send
-email. Autopilot and Hands-on are notification modes, not autonomy policies.
+in `config::intervention`. The Manager persists requests, sends email, records
+authenticated responses, and hands accepted advice to the responsible agent.
+Follow the concrete path in the [maintainer trace](human-intervention-trace.md).
+Autopilot and Hands-on are notification modes, not autonomy policies.
 Neither mode changes a lifecycle transition, approval, verification, CI, or
 merge rule.
 
