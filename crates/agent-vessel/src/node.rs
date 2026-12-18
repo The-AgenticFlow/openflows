@@ -27,9 +27,7 @@ use tracing::{debug, info, warn};
 
 use crate::ci_poller::CiPollResult;
 use crate::conflict_resolver::ConflictResolver;
-use crate::merger::{
-    is_merge_conflict_message, is_merge_refused_pending_review, issue_number_from_ticket_id,
-};
+use crate::merger::{is_merge_conflict_message, is_merge_refused_pending_review};
 use crate::pr_monitor::{
     applicable_reviews, build_directive, candidate_review_state, classify, collect_rework,
     is_authorized_head_approval, PrMonitorState, ReworkEvidence,
@@ -2934,7 +2932,7 @@ impl VesselNode {
     /// Close the corresponding GitHub issue after a successful merge.
     /// Extracts the issue number from the ticket_id format `T-{issue_number:03}`.
     async fn close_github_issue(&self, store: &SharedStore, ticket_id: &str) {
-        let issue_number: u64 = match issue_number_from_ticket_id(ticket_id) {
+        let issue_number: u64 = match crate::merger::issue_number_from_ticket_id(ticket_id) {
             Some(n) => n,
             None => {
                 warn!(
