@@ -2932,7 +2932,7 @@ impl VesselNode {
     /// Close the corresponding GitHub issue after a successful merge.
     /// Extracts the issue number from the ticket_id format `T-{issue_number:03}`.
     async fn close_github_issue(&self, store: &SharedStore, ticket_id: &str) {
-        let issue_number: u64 = match ticket_id.strip_prefix("T-").and_then(|n| n.parse().ok()) {
+        let issue_number: u64 = match crate::merger::issue_number_from_ticket_id(ticket_id) {
             Some(n) => n,
             None => {
                 warn!(

@@ -63,12 +63,6 @@ impl PrMerger {
     }
 }
 
-/// Build the commit title for a merge.
-/// Format: "Merge PR #123: Ticket title (Closes #456)"
-///
-/// Uses `Closes #N` with the GitHub issue number so GitHub auto-closes
-/// the corresponding issue when the PR is merged. The issue number is
-/// extracted from the ticket_id format `T-{issue_number:03}`.
 /// A merge refusal caused by conflicts with the base branch. GitHub reports
 /// those as `405 ... Pull Request is not mergeable`.
 pub(crate) fn is_merge_conflict_message(msg: &str) -> bool {
@@ -85,24 +79,53 @@ pub(crate) fn is_merge_refused_pending_review(msg: &str) -> bool {
     msg.to_lowercase().contains("405") && !is_merge_conflict_message(msg)
 }
 
+/// Build the commit title for a merge.
+/// Format: "Merge PR #123: Ticket title (Closes #456)"
+///
+/// Uses `Closes #N` with the GitHub issue number so GitHub auto-closes
+/// the corresponding issue when the PR is merged. The issue number is
+/// parsed out of the ticket_id format `T-{issue_number:03}`, so the decoded
+/// padding is dropped: `T-009` closes issue `9`, not `009`.
 fn build_merge_commit_title(pr_info: &PrInfo) -> String {
     let mut title = format!("Merge PR #{}: {}", pr_info.number, pr_info.title);
 
     if let Some(ticket_id) = &pr_info.ticket_id {
-        if let Some(issue_number) = ticket_id.strip_prefix("T-") {
-            title.push_str(&format!(" (Closes #{})", issue_number));
-        } else {
-            title.push_str(&format!(" (Resolves {})", ticket_id));
+        match issue_number_from_ticket_id(ticket_id) {
+            Some(issue_number) => title.push_str(&format!(" (Closes #{issue_number})")),
+            None => title.push_str(&format!(" (Resolves {ticket_id})")),
         }
     }
 
     title
 }
 
+/// The GitHub issue number behind a ticket id of the form `T-{issue_number:03}`.
+///
+/// The id is zero-padded below 100, so the number is parsed rather than copied:
+/// `T-009` names issue `9`, not `009`. Ids that are not `T-` followed by digits
+/// (`T-CI-001`, `T-`) have no issue number of their own.
+pub(crate) fn issue_number_from_ticket_id(ticket_id: &str) -> Option<u64> {
+    ticket_id.strip_prefix("T-")?.parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use pocketflow_core::PrState;
+
+    fn pr_with_ticket(ticket_id: Option<&str>) -> PrInfo {
+        PrInfo {
+            number: 42,
+            head_sha: "abc123".to_string(),
+            head_branch: "feature".to_string(),
+            base_branch: "main".to_string(),
+            ticket_id: ticket_id.map(str::to_string),
+            title: "Add new feature".to_string(),
+            body: None,
+            state: PrState::Open,
+            mergeable: None,
+        }
+    }
 
     #[test]
     fn test_build_merge_commit_title_with_ticket() {
@@ -124,20 +147,67 @@ mod tests {
 
     #[test]
     fn test_build_merge_commit_title_without_ticket() {
-        let pr_info = PrInfo {
-            number: 42,
-            head_sha: "abc123".to_string(),
-            head_branch: "feature".to_string(),
-            base_branch: "main".to_string(),
-            ticket_id: None,
-            title: "Add new feature".to_string(),
-            body: None,
-            state: PrState::Open,
-            mergeable: None,
-        };
+        let title = build_merge_commit_title(&pr_with_ticket(None));
 
-        let title = build_merge_commit_title(&pr_info);
         assert_eq!(title, "Merge PR #42: Add new feature");
+    }
+
+    /// #691: the ticket id is zero-padded below 100, so the issue reference
+    /// must carry the parsed number rather than the padded text.
+    #[test]
+    fn padded_ticket_ids_close_the_unpadded_issue_number() {
+        for (ticket_id, expected) in [
+            ("T-009", "Merge PR #42: Add new feature (Closes #9)"),
+            ("T-001", "Merge PR #42: Add new feature (Closes #1)"),
+            ("T-099", "Merge PR #42: Add new feature (Closes #99)"),
+        ] {
+            assert_eq!(
+                build_merge_commit_title(&pr_with_ticket(Some(ticket_id))),
+                expected,
+                "{ticket_id}"
+            );
+        }
+    }
+
+    #[test]
+    fn unpadded_and_wide_ticket_ids_are_unchanged() {
+        for (ticket_id, expected) in [
+            ("T-9", "Merge PR #42: Add new feature (Closes #9)"),
+            ("T-100", "Merge PR #42: Add new feature (Closes #100)"),
+            ("T-1234", "Merge PR #42: Add new feature (Closes #1234)"),
+        ] {
+            assert_eq!(
+                build_merge_commit_title(&pr_with_ticket(Some(ticket_id))),
+                expected,
+                "{ticket_id}"
+            );
+        }
+    }
+
+    #[test]
+    fn non_numeric_ticket_ids_still_resolve() {
+        for (ticket_id, expected) in [
+            (
+                "T-CI-001",
+                "Merge PR #42: Add new feature (Resolves T-CI-001)",
+            ),
+            ("T-", "Merge PR #42: Add new feature (Resolves T-)"),
+        ] {
+            assert_eq!(
+                build_merge_commit_title(&pr_with_ticket(Some(ticket_id))),
+                expected,
+                "{ticket_id}"
+            );
+        }
+    }
+
+    #[test]
+    fn issue_number_is_parsed_not_copied() {
+        assert_eq!(issue_number_from_ticket_id("T-009"), Some(9));
+        assert_eq!(issue_number_from_ticket_id("T-100"), Some(100));
+        assert_eq!(issue_number_from_ticket_id("T-CI-001"), None);
+        assert_eq!(issue_number_from_ticket_id("T-"), None);
+        assert_eq!(issue_number_from_ticket_id("T- 9"), None);
     }
 
     #[test]
