@@ -360,7 +360,8 @@ fn controller_bootstrap_keeps_its_session_and_seeds_workers_only_locally() {
     let dir = tempfile::tempdir().unwrap();
     let (steps, out) = recorded_bootstrap(
         dir.path(),
-        "OF_HOSTED=true OF_REPO_URL=https://example/repo.git of_bootstrap_controller HOOK=hook_key",
+        "openflows-runtime() { :; }
+OF_HOSTED=true OF_REPO_URL=https://example/repo.git of_bootstrap_controller HOOK=hook_key",
     );
     assert_eq!(
         steps,
@@ -382,6 +383,15 @@ fn controller_bootstrap_keeps_its_session_and_seeds_workers_only_locally() {
         "session=accessrefreshboot",
         "the controller calls the Manager itself"
     );
+    let (steps, _) = recorded_bootstrap(
+        dir.path(),
+        r#"command() {
+    if [ "$1" = -v ] && [ "$2" = openflows-runtime ]; then return 1; fi
+    builtin command "$@"
+}
+OF_HOSTED=true OF_REPO_URL=https://example/repo.git of_bootstrap_controller"#,
+    );
+    assert!(!steps.contains(&"of_install_artifact_bundle".to_owned()));
     std::fs::create_dir_all(dir.path().join("workspace/.git")).unwrap();
     let (steps, _) = recorded_bootstrap(
         dir.path(),
