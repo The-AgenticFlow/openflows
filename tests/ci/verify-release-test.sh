@@ -115,9 +115,9 @@ expect_result "an unknown target fails" 1 "unknown target riscv64" bash "$SCRIPT
 echo "Setup kit"
 # kit VERSION: a setup kit packed the way release-assets.yml packs it, from this checkout.
 # The paths release-assets.yml packs into the kit, read from its `tar` command so this test
-# follows the workflow. RELEASE_VERSION is written by the workflow, so it is left out here.
+# follows the workflow. RELEASE_VERSION and CONSOLE_VERSION are written by the workflow, so they are left out here.
 KIT_PATHS="$(awk '/-setup\.tar\.gz" --transform/ {on=1; next} on {print; if ($0 !~ /\\$/) exit}' \
-    "${ROOT}/.github/workflows/release-assets.yml" | sed 's/\\$//' | tr -s ' \n' ' ' | sed 's/RELEASE_VERSION//')"
+    "${ROOT}/.github/workflows/release-assets.yml" | sed 's/\\$//' | tr -s ' \n' ' ' | sed 's/RELEASE_VERSION//; s/CONSOLE_VERSION//')"
 [ -n "$KIT_PATHS" ] || { echo "could not read the kit's files from release-assets.yml"; exit 1; }
 kit() {
     local version="$1" tag="openflows-${1}" dir
@@ -126,6 +126,7 @@ kit() {
     # shellcheck disable=SC2086 # the paths include a glob, as in the workflow
     (cd "$ROOT" && tar -cf - $KIT_PATHS) | tar -xf - -C "$dir"
     printf '%s\n' "$version" >"${dir}/RELEASE_VERSION"
+    printf 'develop\n' >"${dir}/CONSOLE_VERSION"
 }
 pack_kit() { # pack_kit VERSION: archive the kit folder and write its checksum
     local tag="openflows-${1}"
@@ -159,6 +160,18 @@ expect_result "a kit whose prod.sh is not executable fails" 1 "scripts/prod.sh i
 
 kit 3.0.9; chmod -x "${WORK}/kit/openflows-3.0.9/scripts/setup.sh"
 expect_result "a kit whose setup.sh is not executable fails" 1 "scripts/setup.sh is not executable" bash "$SCRIPT" kit "$(pack_kit 3.0.9)" 3.0.9
+
+kit 3.1.0; chmod -x "${WORK}/kit/openflows-3.1.0/scripts/up.sh"
+expect_result "a kit whose up.sh is not executable fails" 1 "scripts/up.sh is not executable" bash "$SCRIPT" kit "$(pack_kit 3.1.0)" 3.1.0
+
+kit 3.1.1; printf 'if then\n' >>"${WORK}/kit/openflows-3.1.1/scripts/versions.sh"
+expect_result "a kit with a broken versions.sh fails" 1 "scripts/versions.sh has a syntax error" bash "$SCRIPT" kit "$(pack_kit 3.1.1)" 3.1.1
+
+kit 3.1.2; printf 'if then\n' >>"${WORK}/kit/openflows-3.1.2/scripts/console.sh"
+expect_result "a kit with a broken console.sh fails" 1 "scripts/console.sh has a syntax error" bash "$SCRIPT" kit "$(pack_kit 3.1.2)" 3.1.2
+
+kit 3.1.3; rm "${WORK}/kit/openflows-3.1.3/docs/operations/run-the-console-from-a-release.md"
+expect_result "a kit missing the release guide fails" 1 "missing docs/operations/run-the-console-from-a-release.md" bash "$SCRIPT" kit "$(pack_kit 3.1.3)" 3.1.3
 
 kit 3.0.6; f="$(pack_kit 3.0.6)"; printf 'x' >>"$f"
 expect_result "a changed kit fails its checksum" 1 "checksum does not match" bash "$SCRIPT" kit "$f" 3.0.6

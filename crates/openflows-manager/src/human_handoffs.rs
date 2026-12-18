@@ -336,9 +336,12 @@ async fn postpone(
     decision: Uuid,
     attempts: i32,
     last_error: &'static str,
-    error: impl std::fmt::Display,
+    _error: impl std::fmt::Display,
 ) -> Result<bool, ManagerError> {
-    tracing::warn!(%error, decision_id=%decision, last_error,
+    // Log only the classified failure code. A provider error string can echo
+    // the credential we sent it (a chatty or compromised relay), so its text
+    // must never reach the Manager logs.
+    tracing::warn!(decision_id=%decision, %last_error,
         "Human handoff not delivered; will retry");
     tx.rollback().await?;
     sqlx::query(

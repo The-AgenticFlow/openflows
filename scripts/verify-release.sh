@@ -121,7 +121,9 @@ verify_archive() {
 
 # Files setup.sh reads from a setup kit. The scripts it sources or runs, and the Compose
 # files they name, are found by reading setup.sh, so a file moved between scripts is still checked.
-KIT_FILES="RELEASE_VERSION .env.example scripts/setup.sh scripts/connected-local-github.py"
+KIT_FILES="RELEASE_VERSION CONSOLE_VERSION .env.example .env.openflows.example deployment.compose.yml scripts/up.sh scripts/versions.sh scripts/setup.sh scripts/console.sh scripts/connected-local-github.py docs/implementation/centralized-deployment/operator-local-runbook.md docs/operations/run-the-console-from-a-release.md"
+# Commands users start themselves, on top of the scripts setup.sh runs: each must be executable and parse.
+KIT_COMMANDS="scripts/setup.sh scripts/up.sh scripts/versions.sh scripts/console.sh"
 
 # kit_scripts DIR sourced|run: the scripts setup.sh loads with `source`, or runs as programs.
 kit_scripts() {
@@ -137,7 +139,7 @@ kit_scripts() {
 }
 
 verify_kit() {
-    local file="$1" version="$2" work dir path kit_version compose ref sourced
+    local file="$1" version="$2" work dir path kit_version console_tag compose ref sourced
     SUBJECT="$(basename "$file")"
     if [ "$SUBJECT" != "openflows-${version}-setup.tar.gz" ]; then
         fail "expected the name openflows-${version}-setup.tar.gz"
@@ -158,11 +160,14 @@ verify_kit() {
     done
     # Users start setup.sh themselves, and setup.sh runs the others as programs: each needs
     # its executable bit, or the step stops with "permission denied".
-    for path in scripts/setup.sh $(kit_scripts "$dir" run); do
+    for path in $(printf '%s\n' $KIT_COMMANDS $(kit_scripts "$dir" run) | sort -u); do
         if [ ! -f "${dir}/${path}" ]; then fail "missing ${path}, which setup.sh runs"
         elif [ ! -x "${dir}/${path}" ]; then fail "${path} is not executable"
         fi
     done
+    console_tag="$(cat "${dir}/CONSOLE_VERSION" 2>/dev/null)"
+    if [[ "$console_tag" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; then pass "CONSOLE_VERSION is ${console_tag}"
+    else fail "CONSOLE_VERSION is '${console_tag}', not an image tag"; fi
     kit_version="$(cat "${dir}/RELEASE_VERSION" 2>/dev/null)"
     if [ "$kit_version" = "$version" ]; then pass "RELEASE_VERSION is ${version}"
     else fail "RELEASE_VERSION is '${kit_version}', not ${version}"; fi
@@ -178,7 +183,7 @@ verify_kit() {
         done < <(grep -Eo '\./deploy/[A-Za-z0-9._/-]+' "${dir}/${compose}" | sort -u)
     done < <(cd "$dir" && grep -Eho 'docker-compose[A-Za-z0-9.-]*\.yml' scripts/setup.sh $sourced 2>/dev/null \
                 | grep -v '^docker-compose\.override\.' | sort -u)
-    for path in scripts/setup.sh $sourced $(kit_scripts "$dir" run); do
+    for path in $(printf '%s\n' $KIT_COMMANDS $sourced $(kit_scripts "$dir" run) | sort -u); do
         [ -f "${dir}/${path}" ] || continue
         bash -n "${dir}/${path}" 2>/dev/null || fail "${path} has a syntax error"
     done

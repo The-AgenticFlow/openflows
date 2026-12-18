@@ -5,6 +5,9 @@
 #   ./scripts/up.sh           start (or update) everything
 #   ./scripts/up.sh --pull    also fetch a newer Console image first
 #
+# In a release setup kit (no source) it runs the release's Manager image and the Console tag
+# pinned in CONSOLE_VERSION instead of building the Manager.
+#
 # This wraps `docker compose -f deployment.compose.yml up -d` and does the host
 # preparation that command cannot do on its own: it detects the user and
 # Docker group ids the Manager container must run as, creates the provisioner
@@ -32,8 +35,19 @@ env_get() {
     grep -E "^$1=" "$ENV_FILE" 2>/dev/null | tail -n1 | cut -d= -f2- \
         | sed -E "s/^\"(.*)\"\$/\\1/; s/^'(.*)'\$/\\1/" || true
 }
-env_set() { # env_set KEY VALUE: replace the line or append
-    if grep -qE "^$1=" "$ENV_FILE"; then sed -i "s#^$1=.*#$1=$2#" "$ENV_FILE"; else printf '%s=%s\n' "$1" "$2" >>"$ENV_FILE"; fi
+env_set() { # env_set KEY VALUE: replace the line or append. No `sed -i`: its flags differ between GNU and macOS.
+    if grep -qE "^$1=" "$ENV_FILE"; then
+        # mktemp creates the file 0600: .env.openflows holds passwords, so the copy must not be readable
+        # by others whatever the caller's umask is.
+        local tmp; tmp="$(mktemp "${ENV_FILE}.XXXXXX")" || return 1
+        # ENVIRON, not `awk -v`, so backslashes and `#` in the value are kept as they are.
+        ENV_SET_KEY="$1" ENV_SET_VALUE="$2" awk 'BEGIN { k = ENVIRON["ENV_SET_KEY"] "="; v = ENVIRON["ENV_SET_VALUE"] }
+            index($0, k) == 1 { print k v; next } { print }' "$ENV_FILE" >"$tmp" \
+            && cat "$tmp" >"$ENV_FILE"   # cat keeps the file's mode and owner
+        rm -f "$tmp"
+    else
+        printf '%s=%s\n' "$1" "$2" >>"$ENV_FILE"
+    fi
 }
 
 PULL=0
@@ -76,6 +90,21 @@ if [ -f "${SECRET_DIR}/deployment.json" ]; then
 coder_url in ${SECRET_DIR}/deployment.json to http://coder:7080 (back the file up first)."
 fi
 
+# With the local release source the Manager reads the workspace image digest from here. The example file
+# holds a placeholder, and the Manager restarts forever when a set value is not a real digest. An empty
+# value is fine when a manifest supplies the digests (OPENFLOWS_WORKSPACE_RUNTIME_MANIFEST or
+# OPENFLOWS_TEMPLATE_MANIFEST), which the Manager reads from the same file.
+if [ "$(env_get OPENFLOWS_RELEASE_SOURCE)" != github ]; then
+    digest="$(env_get OPENFLOWS_WORKSPACE_IMAGE_DIGEST)"
+    manifest="${OPENFLOWS_WORKSPACE_RUNTIME_MANIFEST:-$(env_get OPENFLOWS_WORKSPACE_RUNTIME_MANIFEST)}${OPENFLOWS_TEMPLATE_MANIFEST:-$(env_get OPENFLOWS_TEMPLATE_MANIFEST)}"
+    if [ -n "$digest" ] || [ -z "$manifest" ]; then
+        printf '%s' "$digest" | grep -qE '^sha256:[0-9a-f]{64}$' || die "OPENFLOWS_WORKSPACE_IMAGE_DIGEST in .env.openflows is not a real digest (${digest:-empty})." \
+"Use the workspace image digest listed under \"Docker images\" in the release notes of the version you run:
+OPENFLOWS_WORKSPACE_IMAGE_DIGEST=sha256:<64 hexadecimal characters>
+If a release manifest supplies the digests, set OPENFLOWS_WORKSPACE_RUNTIME_MANIFEST and leave this empty."
+    fi
+fi
+
 # The Manager container runs as the user who owns the secret files and needs
 # the Docker group to create tenant containers. Set these in .env.openflows to override.
 [ -n "${OPENFLOWS_MANAGER_UID:-$(env_get OPENFLOWS_MANAGER_UID)}" ] || env_set OPENFLOWS_MANAGER_UID "$(id -u)"
@@ -102,8 +131,74 @@ fi
 # A Console started separately by ./scripts/console.sh holds port 3000; Compose runs its own.
 docker rm -f openflows-console >/dev/null 2>&1 || true
 
-[ "$PULL" = 0 ] || "${COMPOSE[@]}" pull console
-"${COMPOSE[@]}" up -d --build
+# From a release setup kit there is no source to build: run the release's own images, with the
+# Console tag the release pinned. A value already in the environment or .env.openflows wins.
+BUILD=(--build)
+if [ ! -f "${ROOT}/Dockerfile.manager" ]; then
+    release="$(tr -d '[:space:]' < "${ROOT}/RELEASE_VERSION" 2>/dev/null || true)"
+    [ -n "$release" ] || die "No Dockerfile.manager and no RELEASE_VERSION: this is neither a checkout nor a setup kit."
+    # Saved in .env.openflows so later `docker compose run manager ...` commands use the same image.
+    # An image exported in the environment always wins and is never written to the file.
+    # OPENFLOWS_KIT_MANAGER_IMAGE remembers what the last kit wrote: that value is replaced on a version
+    # switch, while any other saved value (a tag or tag@digest you pinned yourself) is kept.
+    if [ -z "${OPENFLOWS_MANAGER_IMAGE:-}" ]; then
+        kit_image="ghcr.io/the-agenticflow/openflows-manager:${release}"
+        saved_image="$(env_get OPENFLOWS_MANAGER_IMAGE)"
+        if [ -z "$saved_image" ] || [ "$saved_image" = "$(env_get OPENFLOWS_KIT_MANAGER_IMAGE)" ]; then
+            env_set OPENFLOWS_MANAGER_IMAGE "$kit_image"
+            env_set OPENFLOWS_KIT_MANAGER_IMAGE "$kit_image"
+        fi
+    fi
+    # The Console tag is saved the same way, so a later plain `docker compose up -d` keeps the pin. An
+    # exported CONSOLE_IMAGE_TAG wins and is not saved. OPENFLOWS_KIT_CONSOLE_TAG remembers what the last
+    # kit wrote, so that value is replaced on a version switch and a tag you set yourself is kept.
+    if [ -z "${CONSOLE_IMAGE_TAG:-}" ] && [ -s "${ROOT}/CONSOLE_VERSION" ]; then
+        kit_tag="$(tr -d '[:space:]' < "${ROOT}/CONSOLE_VERSION")"
+        saved_tag="$(env_get CONSOLE_IMAGE_TAG)"
+        if [ -z "$saved_tag" ] || [ "$saved_tag" = "$(env_get OPENFLOWS_KIT_CONSOLE_TAG)" ]; then
+            env_set CONSOLE_IMAGE_TAG "$kit_tag"
+            env_set OPENFLOWS_KIT_CONSOLE_TAG "$kit_tag"
+        fi
+    fi
+    BUILD=()
+    PULL=1
+    printf 'Release %s: Manager %s, Console tag %s.\n' "$release" \
+        "${OPENFLOWS_MANAGER_IMAGE:-$(env_get OPENFLOWS_MANAGER_IMAGE)}" "${CONSOLE_IMAGE_TAG:-$(env_get CONSOLE_IMAGE_TAG)}"
+fi
+
+if [ "$PULL" = 1 ]; then
+    if [ "${#BUILD[@]}" -eq 0 ]; then "${COMPOSE[@]}" pull --ignore-pull-failures manager console; else "${COMPOSE[@]}" pull console; fi
+fi
+# A fresh install has no master key yet, so the Manager cannot start until setup has run. Start
+# what setup needs, run setup and doctor, then start everything. Setup writes the master key before it
+# has finished (a bad hook secret fails it later), so the key does not prove it completed: a marker,
+# written only after setup and doctor both pass, does. Setup is idempotent, so an install made
+# before the marker existed simply runs it once more.
+SETUP_DONE="${SECRET_DIR}/.up-setup-complete"
+if [ ! -f "$SETUP_DONE" ]; then
+    printf 'First start: running one-time setup.\n'
+    if [ "${#BUILD[@]}" -eq 0 ]; then
+        "${COMPOSE[@]}" up -d coder openflows-db redis
+    else
+        # Setup and doctor run in the Manager image, so build it first: an older openflows-manager:local
+        # left from another checkout would otherwise do the setup and the checks.
+        "${COMPOSE[@]}" build manager
+        "${COMPOSE[@]}" up -d "${BUILD[@]}" coder openflows-db redis
+    fi
+    coder_url="$(env_get CODER_URL)"
+    printf 'Waiting for Coder'
+    for _ in $(seq 1 90); do
+        curl -fs -m 3 "${coder_url%/}/api/v2/buildinfo" >/dev/null 2>&1 && break
+        printf '.'; sleep 2
+    done
+    printf '\n'
+    "${COMPOSE[@]}" run --rm manager setup || die "Manager setup failed." "Fix the error above, then run ./scripts/up.sh again."
+    "${COMPOSE[@]}" run --rm manager doctor || die "Manager doctor found problems." "Fix them, then run ./scripts/up.sh again."
+    : >"$SETUP_DONE"
+fi
+
+# Bash 3.2 (macOS) fails on the expansion of an empty array under set -u, so branch on its length.
+if [ "${#BUILD[@]}" -eq 0 ]; then "${COMPOSE[@]}" up -d; else "${COMPOSE[@]}" up -d "${BUILD[@]}"; fi
 
 printf 'Waiting for the Manager'
 for _ in $(seq 1 90); do
@@ -127,3 +222,5 @@ Everything is running.
   Manager   http://127.0.0.1:3002
   Coder     $(env_get CODER_URL)
 EOF
+
+"${ROOT}/scripts/versions.sh" || true
