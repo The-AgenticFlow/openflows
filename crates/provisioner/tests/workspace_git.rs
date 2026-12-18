@@ -1,4 +1,4 @@
-//! Provision real instructions into a Git checkout without hiding candidate changes.
+//! Verify runtime instructions in a Git checkout without hiding candidate changes.
 use anyhow::Result;
 use async_trait::async_trait;
 use provisioner::{CommandOutput, DirEntry, Provisioner, WorkspaceTransport};
@@ -54,10 +54,27 @@ async fn provisioning_keeps_git_clean_but_preserves_visibility_of_candidate_chan
 {
     let directory = tempfile::tempdir()?;
     let workspace = LocalWorkspace(directory.path().to_owned());
-    let setup = workspace.execute("set -eu; git init -q; git config user.name Test; git config user.email test@example.test; git config commit.gpgsign false; printf '41\n' > answer.txt; git add answer.txt; git commit -qm initial; printf '/existing-local-file\n' >> .git/info/exclude").await?;
+    let setup = workspace.execute("set -eu; git init -q; git config user.name Test; git config user.email test@example.test; git config commit.gpgsign false; printf '41\n' > answer.txt; git add answer.txt; git commit -qm initial; printf '/existing-local-file\n/AGENTS.md\n/.agents/\n' >> .git/info/exclude").await?;
     assert_eq!(setup.exit_code, 0, "{}", setup.stderr);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let registry = config::Registry::load(root.join("orchestration/agent/registry.json"))?;
+    workspace
+        .write_file("AGENTS.md", "Runtime FORGE persona\n")
+        .await?;
+    for skill in &registry
+        .team
+        .iter()
+        .find(|entry| entry.id == "forge")
+        .unwrap()
+        .skills
+    {
+        workspace
+            .write_file(
+                &format!(".agents/skills/{skill}/SKILL.md"),
+                "Runtime skill\n",
+            )
+            .await?;
+    }
     let provisioner = Provisioner::new(root);
     provisioner
         .provision_role(&workspace, "forge", &registry)

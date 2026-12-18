@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Install the static role assets shipped by the pinned workspace image.
+set -euo pipefail
+
+if [ "${1:-}" != install ] || [ "$#" -ne 1 ]; then
+    echo "usage: openflows-runtime install" >&2
+    exit 2
+fi
+
+: "${OF_HOME:?OF_HOME is required}"
+source_dir=/opt/openflows/assets/orchestration
+target_dir="$OF_HOME/.openflows/artifacts/orchestration"
+[ -d "$source_dir" ] || { echo "workspace runtime assets are missing" >&2; exit 1; }
+
+mkdir -p "$(dirname "$target_dir")"
+rm -rf "$target_dir"
+cp -R "$source_dir" "$target_dir"
+mkdir -p "$target_dir/agent/roles"
+while IFS= read -r role; do
+    jq -r --arg role "$role" '.team[] | select(.id == $role) | .skills[]' \
+        "$target_dir/agent/registry.json" > "$target_dir/agent/roles/$role.skills"
+done < <(jq -r '.team[].id' "$target_dir/agent/registry.json")

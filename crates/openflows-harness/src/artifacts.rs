@@ -2,8 +2,7 @@
 //!
 //! Every hosted role workspace installs its role assets from its pinned image,
 //! so no workspace fetches static assets over the network. The bundle compiled
-//! into this binary remains only for the local development path until its own
-//! migration is agreed.
+//! into this binary retains only the controller registry.
 //!
 //! The digest is verified before anything is written and entries are confined
 //! to the install directory, so a corrupted bundle changes nothing.
@@ -122,6 +121,7 @@ fn swap_into_place(staging: &Path, target: &Path) -> Result<()> {
 }
 
 fn unpack(archive: &[u8], dir: &Path) -> Result<usize> {
+    std::fs::create_dir_all(dir)?;
     let decoder = flate2::read::GzDecoder::new(std::io::Cursor::new(archive));
     let mut tar = tar::Archive::new(decoder);
     let mut files = 0usize;
@@ -206,15 +206,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let installed = install(&archive, &digest, Some(&digest), dir.path()).unwrap();
         assert_eq!(installed.digest, digest);
-        assert!(installed.files > 0);
+        assert_eq!(installed.files, 1);
         assert!(dir
+            .path()
+            .join("orchestration/agent/registry.json")
+            .is_file());
+        assert!(!dir
             .path()
             .join("orchestration/agent/agents/forge.agent.md")
-            .is_file());
-        assert!(dir
-            .path()
-            .join("orchestration/plugin/mcp/.mcp.json")
-            .is_file());
+            .exists());
     }
 
     #[test]
@@ -228,31 +228,6 @@ mod tests {
     }
 
     #[test]
-    fn installed_assets_are_data() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let archive = sample_archive();
-            let digest = workspace_assets::digest(&archive);
-            let dir = tempfile::tempdir().unwrap();
-            install(&archive, &digest, None, dir.path()).unwrap();
-            let mcp = std::fs::metadata(dir.path().join("orchestration/plugin/mcp/.mcp.json"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777;
-            let persona =
-                std::fs::metadata(dir.path().join("orchestration/agent/agents/forge.agent.md"))
-                    .unwrap()
-                    .permissions()
-                    .mode()
-                    & 0o777;
-            assert_eq!(mcp, 0o644);
-            assert_eq!(persona, 0o644);
-        }
-    }
-
-    #[test]
     fn reinstalling_drops_files_the_new_bundle_no_longer_ships() {
         let archive = sample_archive();
         let digest = workspace_assets::digest(&archive);
@@ -261,6 +236,7 @@ mod tests {
 
         // A command removed by a later release must not survive.
         let stale = dir.path().join("orchestration/plugin/commands/removed.md");
+        std::fs::create_dir_all(stale.parent().unwrap()).unwrap();
         std::fs::write(&stale, "stale").unwrap();
         install(&archive, &digest, None, dir.path()).unwrap();
         assert!(!stale.exists(), "a stale file from the old bundle survived");
@@ -303,6 +279,6 @@ mod tests {
                 "unexpected error for {path}: {error}"
             );
         }
-        assert!(safe_relative(Path::new("orchestration/agent/agents/forge.agent.md")).is_ok());
+        assert!(safe_relative(Path::new("orchestration/role-assets/runtime-owned")).is_ok());
     }
 }

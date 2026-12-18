@@ -6,35 +6,6 @@ use workspace_assets::files as bundled_files;
 
 pub use workspace_assets::BundledFile;
 
-/// Publish the complete instruction bundle (personas, skills, commands,
-/// standards, MCP config and the per-role skill manifests) for hosted workers.
-/// Worker templates materialize the role persona, commands, standards and
-/// skills into the customer checkout before emitting their readiness heartbeat.
-pub fn publish_worker_instructions(artifacts_dir: &std::path::Path) -> Result<()> {
-    publish_paths(artifacts_dir, "orchestration/")
-}
-
-fn publish_paths(artifacts_dir: &std::path::Path, prefix: &str) -> Result<()> {
-    for file in workspace_assets::tree()
-        .into_iter()
-        .filter(|file| file.relative_path.starts_with(prefix))
-    {
-        let target = artifacts_dir.join(&file.relative_path);
-        std::fs::create_dir_all(target.parent().unwrap())?;
-        std::fs::write(&target, file.content)
-            .with_context(|| format!("Cannot publish worker artifact {}", target.display()))?;
-        if file.relative_path.ends_with(".sh") {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))
-                    .with_context(|| format!("Cannot set permissions on {}", target.display()))?;
-            }
-        }
-    }
-    Ok(())
-}
-
 const ORCHESTRATION_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct OrchestrationResolver {
@@ -51,6 +22,9 @@ impl OrchestrationResolver {
         let openflows_home_path = Some(home.clone());
 
         let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+        if let Ok(artifacts) = std::env::var("ARTIFACTS_DIR") {
+            candidates.push(std::path::PathBuf::from(artifacts));
+        }
 
         if let Some(ref home) = openflows_home_path {
             candidates.push(home.clone());
@@ -108,21 +82,6 @@ impl OrchestrationResolver {
         })
     }
 
-    fn write_version_file(&self, orch_dir: &std::path::Path) -> Result<()> {
-        let version_path = orch_dir.join(".version");
-        std::fs::write(&version_path, ORCHESTRATION_VERSION).with_context(|| {
-            format!("Failed to write version file to {}", version_path.display())
-        })?;
-        Ok(())
-    }
-
-    fn read_disk_version(&self, orch_dir: &std::path::Path) -> Option<String> {
-        let version_path = orch_dir.join(".version");
-        std::fs::read_to_string(version_path)
-            .ok()
-            .map(|s| s.trim().to_string())
-    }
-
     /// Make sure the bundled orchestration files exist and return their directory.
     ///
     /// A runtime image can seed a read-only `orchestration/` next to the binary. When
@@ -149,10 +108,6 @@ impl OrchestrationResolver {
 
     fn materialize(&self) -> Result<std::path::PathBuf> {
         let orch_dir = self.orchestrator_dir.join("orchestration");
-
-        // Read the previously recorded version BEFORE writing anything,
-        // so we can detect stale on-disk files.
-        let disk_version = self.read_disk_version(&orch_dir);
 
         let mut written = 0usize;
 
@@ -185,8 +140,6 @@ impl OrchestrationResolver {
             info!(path = %target.display(), "Wrote bundled orchestration file");
         }
 
-        self.write_version_file(&orch_dir)?;
-
         if written > 0 {
             info!(
                 dir = %orch_dir.display(),
@@ -196,73 +149,12 @@ impl OrchestrationResolver {
             );
         }
 
-        if let Some(ref dv) = disk_version {
-            if dv != ORCHESTRATION_VERSION {
-                warn!(
-                    disk_version = %dv,
-                    bundled_version = ORCHESTRATION_VERSION,
-                    dir = %orch_dir.display(),
-                    "Orchestration files on disk are from an older version ({}). \
-                     Run 'openflows --reset-orchestration' to update them.",
-                    dv
-                );
-            }
-        }
-
         Ok(orch_dir)
     }
 
     pub fn reset_orchestration_dir(&self) -> Result<std::path::PathBuf> {
-        let orch_dir = self.orchestrator_dir.join("orchestration");
-        let mut written = 0usize;
-
-        for file in bundled_files() {
-            let target = orch_dir.join(file.relative_path);
-
-            // Preserve user-customized registry.json so reset doesn't
-            // discard agent toggles, model backends, etc. configured via setup.
-            // If registry.json is corrupted, users can delete it manually and
-            // re-run --reset-orchestration to restore defaults.
-            if file.relative_path == "agent/registry.json" && target.exists() {
-                info!(
-                    path = %target.display(),
-                    "Preserving existing registry.json — manual edits will not be overwritten. \
-                     To reset it, delete this file and re-run --reset-orchestration."
-                );
-                continue;
-            }
-
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent)
-                    .with_context(|| format!("Failed to create directory {}", parent.display()))?;
-            }
-            std::fs::write(&target, file.content)
-                .with_context(|| format!("Failed to write bundled file {}", target.display()))?;
-
-            if file.relative_path.ends_with(".sh") {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))
-                        .with_context(|| {
-                            format!("Failed to set permissions on {}", target.display())
-                        })?;
-                }
-            }
-
-            written += 1;
-        }
-
-        self.write_version_file(&orch_dir)?;
-
-        info!(
-            dir = %orch_dir.display(),
-            written,
-            version = ORCHESTRATION_VERSION,
-            "Reset orchestration files to bundled defaults (preserved user registry)"
-        );
-
-        Ok(orch_dir)
+        info!(dir = %self.orchestrator_dir.display(), "Static orchestration assets are managed by workspace-runtime; reset is a no-op");
+        Ok(self.orchestrator_dir.join("orchestration"))
     }
 
     pub fn orchestrator_dir(&self) -> &std::path::Path {
@@ -296,7 +188,7 @@ impl OrchestrationResolver {
             anyhow::bail!(
                 "orchestration/agent/registry.json not found at {}\n\
                  Searched: {}\n\
-                 Run 'openflows --reset-orchestration' to regenerate all files from defaults.",
+                 Install the pinned workspace runtime assets before starting OpenFlows.",
                 registry.display(),
                 self.candidates
                     .iter()
@@ -306,31 +198,12 @@ impl OrchestrationResolver {
             );
         }
 
-        let required_personas = [
-            "nexus.agent.md",
-            "forge.agent.md",
-            "sentinel.agent.md",
-            "vessel.agent.md",
-        ];
-
         let agents_dir = orch_dir.join("agent/agents");
-        let mut missing_personas = Vec::new();
-        for name in &required_personas {
-            if !agents_dir.join(name).exists() {
-                missing_personas.push(*name);
-            }
-        }
-
-        if !missing_personas.is_empty() {
-            anyhow::bail!(
-                "Missing required persona files in {}: {}\n\
-                 The orchestrator_dir resolved to: {}\n\
-                 Run 'openflows --reset-orchestration' to regenerate all files from defaults.",
-                agents_dir.display(),
-                missing_personas.join(", "),
-                self.orchestrator_dir.display()
-            );
-        }
+        anyhow::ensure!(
+            agents_dir.join("nexus.agent.md").exists(),
+            "The pinned workspace runtime has not installed the Nexus persona at {}",
+            agents_dir.display()
+        );
 
         Ok(())
     }
@@ -374,36 +247,6 @@ fn copy_missing(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod worker_mcp_tests {
-    #[test]
-    fn publishes_complete_worker_instructions_without_a_source_checkout() {
-        let dir = tempfile::tempdir().unwrap();
-        super::publish_worker_instructions(dir.path()).unwrap();
-        assert!(dir
-            .path()
-            .join("orchestration/agent/agents/forge.agent.md")
-            .is_file());
-        assert!(dir
-            .path()
-            .join("orchestration/plugin/skills/forge-planning/SKILL.md")
-            .is_file());
-        assert!(dir
-            .path()
-            .join("orchestration/plugin/commands/plan.md")
-            .is_file());
-        assert!(dir
-            .path()
-            .join("orchestration/plugin/mcp/.mcp.json")
-            .is_file());
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join("orchestration/agent/roles/sentinel.skills"))
-                .unwrap(),
-            "sentinel-review\nsentinel-criteria\nshared-harness-protocol\n"
-        );
-    }
 }
 
 #[cfg(all(test, unix))]
@@ -469,7 +312,7 @@ mod read_only_seed_tests {
     }
 
     #[test]
-    fn falls_back_to_the_home_when_the_seeded_dir_is_read_only() {
+    fn keeps_runtime_assets_in_the_read_only_seed() {
         let seed = ReadOnlySeed::new();
         if !seed.is_enforced() {
             return;
@@ -479,33 +322,41 @@ mod read_only_seed_tests {
 
         let dir = resolver.ensure_orchestration_dir().unwrap();
 
-        assert_eq!(dir, home.path().join("orchestration"));
-        assert_eq!(resolver.orchestrator_dir(), home.path());
-        // What the image seeded is kept, not replaced by the bundled default.
+        assert_eq!(dir, seed.path().join("orchestration"));
+        assert_eq!(resolver.orchestrator_dir(), seed.path());
         assert_eq!(
             std::fs::read_to_string(dir.join("agent/agents/nexus.agent.md")).unwrap(),
             "image-seeded persona"
         );
-        // What the image did not seed is filled in from the bundle.
-        assert!(dir.join("agent/agents/forge.agent.md").is_file());
+        assert!(!dir.join("agent/agents/forge.agent.md").exists());
         resolver.validate().unwrap();
-        // The copies are writable, which the controller needs to persist a tenant registry.
-        std::fs::write(resolver.registry_path(), "{\"team\":[]}").unwrap();
+        assert!(!home.path().join("orchestration").exists());
     }
 
     #[test]
     fn keeps_the_resolved_dir_when_it_is_writable() {
         let dir = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("orchestration/agent/agents")).unwrap();
+        std::fs::write(
+            dir.path().join("orchestration/agent/agents/nexus.agent.md"),
+            "runtime persona",
+        )
+        .unwrap();
         let mut resolver = resolver(dir.path(), home.path());
 
         resolver.ensure_orchestration_dir().unwrap();
 
         assert_eq!(resolver.orchestrator_dir(), dir.path());
-        assert!(dir
+        assert!(!dir
             .path()
             .join("orchestration/agent/agents/forge.agent.md")
-            .is_file());
+            .exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("orchestration/agent/agents/nexus.agent.md"))
+                .unwrap(),
+            "runtime persona"
+        );
         assert!(!home.path().join("orchestration").exists());
     }
 
