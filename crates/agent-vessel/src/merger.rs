@@ -63,13 +63,6 @@ impl PrMerger {
     }
 }
 
-/// Build the commit title for a merge.
-/// Format: "Merge PR #123: Ticket title (Closes #456)"
-///
-/// Uses `Closes #N` with the GitHub issue number so GitHub auto-closes
-/// the corresponding issue when the PR is merged. The issue number is
-/// parsed out of the ticket_id format `T-{issue_number:03}`, so the decoded
-/// padding is dropped: `T-009` closes issue `9`, not `009`.
 /// A merge refusal caused by conflicts with the base branch. GitHub reports
 /// those as `405 ... Pull Request is not mergeable`.
 pub(crate) fn is_merge_conflict_message(msg: &str) -> bool {
@@ -86,6 +79,13 @@ pub(crate) fn is_merge_refused_pending_review(msg: &str) -> bool {
     msg.to_lowercase().contains("405") && !is_merge_conflict_message(msg)
 }
 
+/// Build the commit title for a merge.
+/// Format: "Merge PR #123: Ticket title (Closes #456)"
+///
+/// Uses `Closes #N` with the GitHub issue number so GitHub auto-closes
+/// the corresponding issue when the PR is merged. The issue number is
+/// parsed out of the ticket_id format `T-{issue_number:03}`, so the decoded
+/// padding is dropped: `T-009` closes issue `9`, not `009`.
 fn build_merge_commit_title(pr_info: &PrInfo) -> String {
     let mut title = format!("Merge PR #{}: {}", pr_info.number, pr_info.title);
 
@@ -104,7 +104,7 @@ fn build_merge_commit_title(pr_info: &PrInfo) -> String {
 /// The id is zero-padded below 100, so the number is parsed rather than copied:
 /// `T-009` names issue `9`, not `009`. Ids that are not `T-` followed by digits
 /// (`T-CI-001`, `T-`) have no issue number of their own.
-fn issue_number_from_ticket_id(ticket_id: &str) -> Option<u64> {
+pub(crate) fn issue_number_from_ticket_id(ticket_id: &str) -> Option<u64> {
     ticket_id.strip_prefix("T-")?.parse().ok()
 }
 
