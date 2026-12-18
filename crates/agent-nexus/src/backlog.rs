@@ -266,7 +266,9 @@ pub fn progress_report(
         ..Default::default()
     };
     let with_pr = |report: &mut ProgressReport, number: Option<u64>, state: &str| {
-        if let Some(n) = number {
+        // VESSEL records 0 when it has no number; the Manager rejects a whole
+        // sync that carries it.
+        if let Some(n) = number.filter(|n| *n > 0) {
             report.pr_number = Some(n);
             report.pr_state = Some(state.to_string());
         }
@@ -585,11 +587,14 @@ impl NexusNode {
         if owner.is_empty() || repo_name.is_empty() {
             return Ok(IssueSnapshot::default());
         }
+        let hosted = self.runtime_control.is_some();
+        if hosted {
+            self.track_open_prs(store).await;
+        }
 
         let token = self.github_api_token().await?;
 
         let client = github::GithubRestClient::new(&token);
-        let hosted = self.runtime_control.is_some();
         let listed = if hosted {
             client.list_open_issues(owner, repo_name).await
         } else {
@@ -670,8 +675,8 @@ impl NexusNode {
         store: &SharedStore,
         runtime: &crate::runtime_control::RuntimeControlClient,
         tickets: &mut Vec<Ticket>,
-        closed_issues: &HashSet<i32>,
-        issue_titles: &HashMap<i32, String>,
+        (closed_issues, issue_titles): (&HashSet<i32>, &HashMap<i32, String>),
+        unsettled: &HashMap<String, u64>,
     ) -> Option<HashSet<String>> {
         let mut claims: Claims = store
             .get_typed(KEY_BACKLOG_CLAIMS)
@@ -691,7 +696,7 @@ impl NexusNode {
                 );
             }
         }
-        let open_prs: HashMap<String, u64> = store
+        let mut open_prs: HashMap<String, u64> = store
             .get_typed::<Vec<serde_json::Value>>(config::KEY_PENDING_PRS)
             .await
             .unwrap_or_default()
@@ -703,6 +708,8 @@ impl NexusNode {
                 ))
             })
             .collect();
+        // A PR whose outcome is not known yet keeps its card In review.
+        open_prs.extend(unsettled.iter().map(|(t, n)| (t.clone(), *n)));
 
         let request = build_sync(
             tickets,
@@ -775,6 +782,7 @@ impl NexusNode {
     ) -> Option<HashSet<String>> {
         match &self.runtime_control {
             Some(runtime) => {
+                let unsettled = self.settle_for_gate(store, repository, tickets).await;
                 let mut closed = issues.closed_among(tickets);
                 let mut titles = issues.title_map();
                 if issues.fetched && !issues.complete {
@@ -801,7 +809,7 @@ impl NexusNode {
                         }
                     }
                 }
-                self.hosted_backlog_sync(store, runtime, tickets, &closed, &titles)
+                self.hosted_backlog_sync(store, runtime, tickets, (&closed, &titles), &unsettled)
                     .await
             }
             None => Some(issues.labeled_eligible(tickets)),
@@ -963,6 +971,9 @@ impl NexusNode {
             .map(|i| (i.title, i.body.unwrap_or_default())))
     }
 }
+
+#[path = "backlog_settle.rs"]
+mod settle;
 
 #[cfg(test)]
 #[path = "backlog_tests.rs"]

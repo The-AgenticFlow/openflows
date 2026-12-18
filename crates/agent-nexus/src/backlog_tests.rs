@@ -361,3 +361,13 @@ fn slots_nexus_recycles_count_as_capacity() {
     assert!(!recyclable(&slot(working("T-002")), &tickets));
     assert!(!recyclable(&slot(WorkerStatus::Idle), &tickets));
 }
+
+#[test]
+fn a_missing_pr_number_is_left_out_of_the_report() {
+    let merged = TicketStatus::Merged {
+        worker_id: worker(),
+        pr_number: 0,
+    };
+    let report = progress_report(&ticket(1, merged), None, None, true, None);
+    assert_eq!((report.progress.as_str(), report.pr_number), ("done", None));
+}
