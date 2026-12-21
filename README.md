@@ -9,7 +9,14 @@
 
 <h2 align="center">A self-hosted AI development team for GitHub</h2>
 
-<p align="center"><strong>Turn GitHub issues into reviewed pull requests on your own infrastructure.</strong></p>
+<p align="center"><strong>One agent implements the GitHub issue. Another reviews it from a separate Coder workspace.</strong></p>
+
+<p align="center">
+  <a href="https://openflows.dev/demos/terminal/">Watch the terminal replay</a> ·
+  <a href="#quickstart">Try it on a sample repository</a>
+</p>
+
+OpenFlows is open-source and self-hosted. [Coder](https://coder.com) provides the workspaces; OpenFlows coordinates the plan, implementation, review, and CI. The reviewer can request test evidence without entering the implementer's workspace. [See how the handoff works](https://openflows.dev/blog/delegated-verification-sentinel-forge-a2a/).
 
 <hr>
 
@@ -33,8 +40,6 @@
   <a href="https://github.com/The-AgenticFlow/openflows/issues"><img src="https://img.shields.io/github/issues/The-AgenticFlow/openflows?style=flat-square" alt="Open issues"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/The-AgenticFlow/openflows?style=flat-square" alt="MIT license"></a>
 </p>
-
-OpenFlows coordinates AI agents inside [Coder](https://coder.com) workspaces. A controller assigns work, checks plans before coding begins, sends changes through review and CI, and recovers interrupted runs. Coder provides the workspaces and model access; OpenFlows manages the delivery workflow.
 
 - **From issue to merge:** agents plan, implement, review, and merge changes after the required checks pass.
 - **Review before code:** the reviewer approves the implementation plan before the builder starts.
