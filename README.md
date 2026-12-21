@@ -13,7 +13,6 @@
 
 <p align="center">
   <a href="https://openflows.dev/demos/terminal/">Watch the terminal replay</a> ·
-  <a href="https://github.com/The-AgenticFlow/openflows/pull/410">Inspect the integration test</a> ·
   <a href="#quickstart">Try it on a sample repository</a>
 </p>
 
