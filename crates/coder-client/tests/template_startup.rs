@@ -312,7 +312,9 @@ fn no_startup_source_uses_gh_authentication() {
 #[test]
 fn hosted_workers_fetch_the_artifact_bundle_instead_of_reading_shared_assets() {
     assert!(
-        RUNTIME.contains("OPENFLOWS_ROLE=\"${OF_ROLE:-}\" openflows-runtime install"),
+        RUNTIME.contains(
+            "OF_HOME=\"$OF_HOME\" OPENFLOWS_ROLE=\"${OF_ROLE:-}\" openflows-runtime install"
+        ),
         "shared runtime must install role assets using openflows-runtime install"
     );
     assert!(
@@ -503,9 +505,9 @@ fn standalone_image_tag_default_is_documented_as_standalone_only() {
 
 #[test]
 fn runtime_install_is_fatal_and_runs_as_the_unprivileged_user_under_set_e() {
-    assert!(
-        RUNTIME.contains("if ! OPENFLOWS_ROLE=\"${OF_ROLE:-}\" openflows-runtime install; then")
-    );
+    assert!(RUNTIME.contains(
+        "if ! OF_HOME=\"$OF_HOME\" OPENFLOWS_ROLE=\"${OF_ROLE:-}\" openflows-runtime install; then"
+    ));
     assert!(!RUNTIME.contains("sudo openflows-runtime"));
     for (role, template) in all_role_templates()
         .into_iter()

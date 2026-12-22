@@ -1,6 +1,4 @@
-# The immutable workspace artifact bundle: role personas, skills, commands,
-# standards and hooks. Compiled into every binary that publishes or serves them
-# (the controller and the Manager), so both describe the same release.
+# Legacy artifact archive API; static workspace assets are runtime-owned.
 [package]
 name = "workspace-assets"
 version = "0.1.0"
@@ -9,6 +7,5 @@ license = "MIT"
 
 [dependencies]
 flate2 = "1"
-serde_json = { workspace = true }
 sha2 = { workspace = true }
 tar = "0.4"

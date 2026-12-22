@@ -37,4 +37,4 @@ docker build --platform linux/amd64 -q -t "$programs_image" "$stage" >/dev/null
 docker build --platform linux/amd64 \
     --build-arg "PROGRAMS_IMAGE=$programs_image" \
     --build-arg "OPENFLOWS_VERSION=$version" \
-    -t "$tag" -f "$here/Dockerfile" "$here"
+    -t "$tag" -f "$here/Dockerfile" "$here/.."
