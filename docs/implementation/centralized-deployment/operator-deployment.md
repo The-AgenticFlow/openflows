@@ -17,3 +17,7 @@ provisioning backends.
 
 The Manager commands in either environment are `setup`, `doctor`, and `serve`.
 The tenant controller's `openflows doctor` is a different command.
+
+For Manager environment keys and defaults, see the
+[Manager configuration reference](manager-config.md). For HTTP endpoints, use
+the running Manager's `/openapi.json` or `/swagger-ui/`.
